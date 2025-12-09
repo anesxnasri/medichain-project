@@ -12,6 +12,18 @@ contract MedicalRecords {
     mapping(address => mapping(address => bool)) public accessPermissions;
     mapping(bytes32 => bool) public recordExists;
 
+    // Hospital tracking for records
+    mapping(bytes32 => address) public recordHospital; // recordHash => hospital admin
+
+    // Emergency access system
+    struct EmergencyAccess {
+        bool granted;
+        uint256 expiryTime;
+        address grantedBy;
+    }
+    mapping(address => mapping(address => EmergencyAccess))
+        public emergencyAccess; // patient => doctor => EmergencyAccess
+
     uint256 public totalRecords;
     uint256 public totalAccessGrants;
 
@@ -76,6 +88,15 @@ contract MedicalRecords {
         require(patient != address(0), "Invalid patient address");
         require(bytes(ipfsHash).length > 0, "IPFS hash cannot be empty");
 
+        // التحقق من أن الطبيب والمريض من نفس المستشفى
+        address doctorHospital = userRegistry.userHospital(msg.sender);
+        address patientHospital = userRegistry.userHospital(patient);
+        require(
+            doctorHospital == patientHospital,
+            "Doctor and patient must be from the same hospital"
+        );
+        require(doctorHospital != address(0), "Invalid hospital");
+
         DataTypes.MedicalRecord memory newRecord = DataTypes.MedicalRecord({
             recordHash: recordHash,
             patient: patient,
@@ -87,6 +108,7 @@ contract MedicalRecords {
         medicalRecords[recordHash] = newRecord;
         patientRecords[patient].push(recordHash);
         recordExists[recordHash] = true;
+        recordHospital[recordHash] = doctorHospital; // Track which hospital owns this record
         totalRecords++;
 
         emit RecordCreated(
@@ -178,7 +200,68 @@ contract MedicalRecords {
     ) external onlyHospitalAdmin {
         require(accessPermissions[patient][doctor], "Access not granted");
 
+        // التحقق من أن المستشفى Admin يمكنه إدارة هذا المريض
+        require(
+            userRegistry.canManageUser(msg.sender, patient),
+            "Cannot manage this patient"
+        );
+
         accessPermissions[patient][doctor] = false;
+
+        emit AccessRevoked(patient, doctor, msg.sender, block.timestamp);
+    }
+
+    // Emergency access functions
+    function grantEmergencyAccess(
+        address patient,
+        address doctor,
+        uint256 durationInSeconds
+    )
+        external
+        onlyHospitalAdmin
+        onlyActiveUser(patient)
+        onlyActiveUser(doctor)
+    {
+        require(
+            userRegistry.userRoles(doctor) == DataTypes.UserRole.DOCTOR,
+            "Can only grant emergency access to doctors"
+        );
+        require(
+            userRegistry.userRoles(patient) == DataTypes.UserRole.PATIENT,
+            "Can only grant emergency access for patients"
+        );
+        require(
+            durationInSeconds > 0 && durationInSeconds <= 24 hours,
+            "Invalid duration"
+        );
+
+        uint256 expiryTime = block.timestamp + durationInSeconds;
+
+        emergencyAccess[patient][doctor] = EmergencyAccess({
+            granted: true,
+            expiryTime: expiryTime,
+            grantedBy: msg.sender
+        });
+
+        emit EmergencyAccessGranted(
+            patient,
+            doctor,
+            msg.sender,
+            expiryTime,
+            block.timestamp
+        );
+    }
+
+    function revokeEmergencyAccess(
+        address patient,
+        address doctor
+    ) external onlyHospitalAdmin {
+        require(
+            emergencyAccess[patient][doctor].granted,
+            "No emergency access granted"
+        );
+
+        delete emergencyAccess[patient][doctor];
 
         emit AccessRevoked(patient, doctor, msg.sender, block.timestamp);
     }
@@ -256,25 +339,56 @@ contract MedicalRecords {
         require(
             msg.sender == patient ||
                 accessPermissions[patient][msg.sender] ||
+                _hasEmergencyAccess(msg.sender, patient) ||
                 userRegistry.userRoles(msg.sender) ==
                 DataTypes.UserRole.HOSPITAL_ADMIN ||
                 _isSuperAdmin(msg.sender),
             "No access to patient records"
         );
+
+        // إذا كان hospital admin، تحقق من أنه من نفس المستشفى
+        if (
+            userRegistry.userRoles(msg.sender) ==
+            DataTypes.UserRole.HOSPITAL_ADMIN
+        ) {
+            require(
+                userRegistry.userHospital(patient) == msg.sender,
+                "Cannot access patient from different hospital"
+            );
+        }
         _;
     }
 
     modifier onlyWithRecordAccess(bytes32 recordHash) {
         require(recordExists[recordHash], "Record does not exist");
         DataTypes.MedicalRecord memory record = medicalRecords[recordHash];
+
+        bool hasNormalAccess = msg.sender == record.patient ||
+            accessPermissions[record.patient][msg.sender] ||
+            userRegistry.userRoles(msg.sender) ==
+            DataTypes.UserRole.HOSPITAL_ADMIN ||
+            _isSuperAdmin(msg.sender);
+
+        bool hasEmergencyAccessActive = _hasEmergencyAccess(
+            msg.sender,
+            record.patient
+        );
+
         require(
-            msg.sender == record.patient ||
-                accessPermissions[record.patient][msg.sender] ||
-                userRegistry.userRoles(msg.sender) ==
-                DataTypes.UserRole.HOSPITAL_ADMIN ||
-                _isSuperAdmin(msg.sender),
+            hasNormalAccess || hasEmergencyAccessActive,
             "No access to this medical record"
         );
+
+        // إذا كان hospital admin، تحقق من نفس المستشفى
+        if (
+            userRegistry.userRoles(msg.sender) ==
+            DataTypes.UserRole.HOSPITAL_ADMIN
+        ) {
+            require(
+                recordHospital[recordHash] == msg.sender,
+                "Cannot access record from different hospital"
+            );
+        }
         _;
     }
 
@@ -296,12 +410,43 @@ contract MedicalRecords {
     ) internal view returns (bool) {
         return
             accessPermissions[patient][doctor] ||
+            _hasEmergencyAccess(doctor, patient) ||
             userRegistry.userRoles(doctor) ==
             DataTypes.UserRole.HOSPITAL_ADMIN ||
             _isSuperAdmin(doctor);
     }
 
+    function _hasEmergencyAccess(
+        address doctor,
+        address patient
+    ) internal view returns (bool) {
+        EmergencyAccess memory access = emergencyAccess[patient][doctor];
+        return access.granted && block.timestamp <= access.expiryTime;
+    }
+
     function _isSuperAdmin(address user) internal view returns (bool) {
         return userRegistry.userRoles(user) == DataTypes.UserRole.SUPER_ADMIN;
+    }
+
+    // دوال إضافية للإحصائيات
+    function getHospitalRecordCount(
+        address hospitalAdmin
+    ) external view returns (uint256) {
+        require(
+            userRegistry.userRoles(hospitalAdmin) ==
+                DataTypes.UserRole.HOSPITAL_ADMIN,
+            "Not a hospital admin"
+        );
+
+        uint256 count = 0;
+        address[] memory hospitalUsersList = userRegistry.getHospitalUsers(
+            hospitalAdmin
+        );
+
+        for (uint256 i = 0; i < hospitalUsersList.length; i++) {
+            count += patientRecords[hospitalUsersList[i]].length;
+        }
+
+        return count;
     }
 }

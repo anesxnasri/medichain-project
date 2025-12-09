@@ -10,6 +10,10 @@ contract UserRegistry is AccessControl {
     mapping(address => address[]) public hospitalUsers;
     mapping(address => address) public userHospital; // user => hospital admin
 
+    // Array to track all registered user addresses for enumeration
+    address[] private allUsers;
+    mapping(address => uint256) private userIndex; // user => index in allUsers array
+
     address public superAdmin;
     uint256 public totalUsers;
     uint256 public totalHospitals;
@@ -129,8 +133,9 @@ contract UserRegistry is AccessControl {
         );
         require(userWallet != address(0), "Invalid user address");
 
-        // التحقق من أن المسجل لديه الصلاحية لتسجيل هذا النوع من المستخدمين
+        // التحقق من أن المستشفى نشط
         if (userRoles[msg.sender] == DataTypes.UserRole.HOSPITAL_ADMIN) {
+            require(hospitals[msg.sender].isActive, "Hospital is not active");
             require(
                 role == DataTypes.UserRole.DOCTOR ||
                     role == DataTypes.UserRole.PATIENT ||
@@ -155,6 +160,10 @@ contract UserRegistry is AccessControl {
         if (userRoles[msg.sender] == DataTypes.UserRole.HOSPITAL_ADMIN) {
             hospitalUsers[msg.sender].push(userWallet);
         }
+
+        // Add to global users array for enumeration
+        userIndex[userWallet] = allUsers.length;
+        allUsers.push(userWallet);
 
         totalUsers++;
 
@@ -294,13 +303,24 @@ contract UserRegistry is AccessControl {
     function getUsersByRole(
         DataTypes.UserRole role
     ) external view returns (address[] memory) {
-        address[] memory result = new address[](totalUsers);
+        // Count users with the specified role first
         uint256 count = 0;
+        for (uint256 i = 0; i < allUsers.length; i++) {
+            if (users[allUsers[i]].role == role) {
+                count++;
+            }
+        }
 
-        // هذه الدالة قد تكون مكلفة في الغاز، لذا نستخدمها للقراءة فقط
-        for (uint256 i = 0; i < totalUsers; i++) {
-            // ملاحظة: هذه مجرد فكرة، في التطبيق الفعلي قد نحتاج طريقة أفضل
-            // لتجنب التكلفة العالية
+        // Create array with exact size needed
+        address[] memory result = new address[](count);
+        uint256 index = 0;
+
+        // Fill the array
+        for (uint256 i = 0; i < allUsers.length; i++) {
+            if (users[allUsers[i]].role == role) {
+                result[index] = allUsers[i];
+                index++;
+            }
         }
 
         return result;
@@ -320,5 +340,69 @@ contract UserRegistry is AccessControl {
         }
 
         return false;
+    }
+
+    // دوال إضافية للإحصائيات والتقارير
+    function getAllUsers() external view returns (address[] memory) {
+        return allUsers;
+    }
+
+    function getActiveHospitals() external view returns (address[] memory) {
+        uint256 count = 0;
+        address[] memory tempHospitals = new address[](totalHospitals);
+
+        // Count active hospitals
+        for (uint256 i = 0; i < allUsers.length; i++) {
+            address user = allUsers[i];
+            if (
+                users[user].role == DataTypes.UserRole.HOSPITAL_ADMIN &&
+                hospitals[user].isActive
+            ) {
+                tempHospitals[count] = user;
+                count++;
+            }
+        }
+
+        // Create result array with exact size
+        address[] memory result = new address[](count);
+        for (uint256 i = 0; i < count; i++) {
+            result[i] = tempHospitals[i];
+        }
+
+        return result;
+    }
+
+    function getHospitalStats(
+        address hospitalAdmin
+    )
+        external
+        view
+        returns (
+            uint256 doctorCount,
+            uint256 patientCount,
+            uint256 assistantCount,
+            uint256 iotDeviceCount
+        )
+    {
+        require(
+            userRoles[hospitalAdmin] == DataTypes.UserRole.HOSPITAL_ADMIN,
+            "Not a hospital admin"
+        );
+
+        address[] memory hospitalUsersList = hospitalUsers[hospitalAdmin];
+
+        for (uint256 i = 0; i < hospitalUsersList.length; i++) {
+            DataTypes.UserRole role = users[hospitalUsersList[i]].role;
+
+            if (role == DataTypes.UserRole.DOCTOR) doctorCount++;
+            else if (role == DataTypes.UserRole.PATIENT) patientCount++;
+            else if (role == DataTypes.UserRole.ASSISTANT) assistantCount++;
+            else if (role == DataTypes.UserRole.IOT_DEVICE) iotDeviceCount++;
+        }
+    }
+
+    // Override _getSuperAdmin from AccessControl
+    function _getSuperAdmin() internal view override returns (address) {
+        return superAdmin;
     }
 }

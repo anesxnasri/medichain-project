@@ -2,7 +2,7 @@
 
 A complete blockchain-based healthcare platform built with Hardhat, Solidity, React, and Tailwind CSS. MediChain enables secure, transparent, and immutable medical record management with role-based access control.
 
-## ✨ Features
+## Features
 
 ### Smart Contracts
 - **UserRegistry**: Manages user roles and hospital registration
@@ -12,19 +12,19 @@ A complete blockchain-based healthcare platform built with Hardhat, Solidity, Re
 - **Immutable Records**: All records stored permanently on blockchain
 
 ### Frontend
-- 🎨 **Beautiful UI**: Modern design with Tailwind CSS
-- 🔐 **MetaMask Integration**: Seamless wallet connection
-- 👥 **Role-Based Dashboards**: Different interfaces for each role
-- ⚡ **Real-Time Updates**: Instant blockchain transaction feedback
-- 📱 **Responsive Design**: Works on all devices
+-  **Beautiful UI**: Modern design with Tailwind CSS
+- **MetaMask Integration**: Seamless wallet connection
+- **Role-Based Dashboards**: Different interfaces for each role
+- **Real-Time Updates**: Instant blockchain transaction feedback
+- **Responsive Design**: Works on all devices
 
-## 🏗️ Tech Stack
+##  Tech Stack
 
 **Backend:**
 - Solidity ^0.8.19
 - Hardhat
 - Ethers.js v6
-- Chai (testing)
+
 
 **Frontend:**
 - React 19
@@ -33,13 +33,13 @@ A complete blockchain-based healthcare platform built with Hardhat, Solidity, Re
 - React Router
 - Ethers.js v6
 
-## 📋 Prerequisites
+##  Prerequisites
 
 - Node.js 16+ and npm
 - MetaMask browser extension
 - Git
 
-## 🚀 Quick Start
+##  Quick Start
 
 ### 1. Clone and Install
 
@@ -117,7 +117,7 @@ Open http://localhost:5173 in your browser.
 - Revoke access from doctors
 - Full control over data privacy
 
-## 📁 Project Structure
+##  Project Structure
 
 ```
 hardhat-fresh-project/
@@ -148,7 +148,7 @@ hardhat-fresh-project/
 └── deployed-addresses.json        # Contract addresses
 ```
 
-## 📚 Documentation
+##  Documentation
 
 Detailed guides and documentation can be found in the `docs/` directory:
 
@@ -158,7 +158,7 @@ Detailed guides and documentation can be found in the `docs/` directory:
 - [MetaMask Troubleshooting](docs/FIX_METAMASK_CONNECTION.md)
 - [RPC Alternatives](docs/RPC_ALTERNATIVES.md)
 
-## 🧪 Testing
+##  Testing
 
 Run all tests:
 ```bash
@@ -175,7 +175,7 @@ With gas reporting:
 REPORT_GAS=true npx hardhat test
 ```
 
-## 🎯 Usage Examples
+##  Usage Examples
 
 ### Register a Hospital (Super Admin)
 ```javascript
@@ -211,16 +211,16 @@ await medicalRecords.createMedicalRecord(
 await medicalRecords.grantAccess(doctorAddress);
 ```
 
-## 🔒 Security Features
+##  Security Features
 
-- ✅ Role-based access control
-- ✅ Patient-controlled permissions
-- ✅ Immutable audit trail
-- ✅ Address validation
-- ✅ Active user checks
-- ✅ Ownership verification
+- Role-based access control
+-  Patient-controlled permissions
+-  Immutable audit trail
+-  Address validation
+-  Active user checks
+-  Ownership verification
 
-## 📝 Smart Contract Functions
+##  Smart Contract Functions
 
 ### UserRegistry
 - `registerHospital(address, string, string)` - Register new hospital
@@ -236,8 +236,7 @@ await medicalRecords.grantAccess(doctorAddress);
 - `revokeAccess(address)` - Revoke doctor access
 - `getPatientRecords(address)` - Get patient's records
 - `getMedicalRecord(bytes32)` - Get specific record
-
-## 🌐 Network Configuration
+##  Network Configuration
 
 ### Localhost (Development)
 - RPC: http://localhost:8545
@@ -249,7 +248,7 @@ await medicalRecords.grantAccess(doctorAddress);
 2. Deploy: `npx hardhat run scripts/deploy.js --network sepolia`
 3. Update frontend `.env` with new addresses
 
-## 🐛 Troubleshooting
+##  Troubleshooting
 
 ### MetaMask Issues
 - **Wrong Network**: Switch to Hardhat Local (Chain ID: 31337)
@@ -265,14 +264,14 @@ await medicalRecords.grantAccess(doctorAddress);
 - **Contract Not Found**: Verify contract addresses in `.env`
 - **No Wallet**: Install MetaMask extension
 
-## 📊 Gas Optimization
+## Gas Optimization
 
 The contracts are optimized for gas efficiency:
 - Minimal storage operations
 - Efficient data structures
 - Optimized loops and conditionals
 
-## 🤝 Contributing
+## Contributing
 
 1. Fork the repository
 2. Create feature branch (`git checkout -b feature/AmazingFeature`)
@@ -280,23 +279,15 @@ The contracts are optimized for gas efficiency:
 4. Push to branch (`git push origin feature/AmazingFeature`)
 5. Open Pull Request
 
-## 📄 License
+##  License
 
 MIT License - see LICENSE file for details
 
-## 🙏 Acknowledgments
+##  Acknowledgments
 
 - Hardhat for the development environment
 - OpenZeppelin for security patterns
 - Tailwind CSS for the beautiful UI
 - Ethers.js for blockchain interaction
 
-## 📞 Support
 
-For issues and questions:
-- GitHub Issues: Create an issue in the repository
-- Documentation: See individual README files in `contracts/` and `frontend/`
-
----
-
-**Built with ❤️ using Blockchain Technology**

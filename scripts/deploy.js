@@ -36,11 +36,40 @@ async function main() {
     const appointmentSystemAddress = await appointmentSystem.getAddress();
     console.log("✅ AppointmentSystem deployed to:", appointmentSystemAddress);
 
+    // Deploy IoTDeviceRegistry
+    console.log("\n📝 Deploying IoTDeviceRegistry...");
+    const IoTDeviceRegistry = await ethers.getContractFactory("IoTDeviceRegistry");
+    const iotDeviceRegistry = await IoTDeviceRegistry.deploy(userRegistryAddress);
+    await iotDeviceRegistry.waitForDeployment();
+    const iotDeviceRegistryAddress = await iotDeviceRegistry.getAddress();
+    console.log("✅ IoTDeviceRegistry deployed to:", iotDeviceRegistryAddress);
+
+    // Deploy MedicalPlatform
+    console.log("\n📝 Deploying MedicalPlatform...");
+    const MedicalPlatform = await ethers.getContractFactory("MedicalPlatform");
+    const medicalPlatform = await MedicalPlatform.deploy();
+    await medicalPlatform.waitForDeployment();
+    const medicalPlatformAddress = await medicalPlatform.getAddress();
+    console.log("✅ MedicalPlatform deployed to:", medicalPlatformAddress);
+
+    // Initialize MedicalPlatform
+    console.log("\n⚙️ Initializing MedicalPlatform...");
+    const initTx = await medicalPlatform.initialize(
+        userRegistryAddress,
+        medicalRecordsAddress,
+        appointmentSystemAddress,
+        iotDeviceRegistryAddress
+    );
+    await initTx.wait();
+    console.log("✅ MedicalPlatform initialized");
+
     // Save deployment addresses
     const deploymentData = {
         userRegistry: userRegistryAddress,
         medicalRecords: medicalRecordsAddress,
         appointmentSystem: appointmentSystemAddress,
+        iotDeviceRegistry: iotDeviceRegistryAddress,
+        medicalPlatform: medicalPlatformAddress,
         deployer: deployer.address,
         network: hre.network.name,
         timestamp: new Date().toISOString()
@@ -55,7 +84,7 @@ async function main() {
 
     // Update frontend .env file
     const frontendEnvPath = path.join(__dirname, "..", "frontend", ".env");
-    const envContent = `VITE_USER_REGISTRY_ADDRESS=${userRegistryAddress}\nVITE_MEDICAL_RECORDS_ADDRESS=${medicalRecordsAddress}\nVITE_APPOINTMENT_SYSTEM_ADDRESS=${appointmentSystemAddress}\n`;
+    const envContent = `VITE_USER_REGISTRY_ADDRESS=${userRegistryAddress}\nVITE_MEDICAL_RECORDS_ADDRESS=${medicalRecordsAddress}\nVITE_APPOINTMENT_SYSTEM_ADDRESS=${appointmentSystemAddress}\nVITE_IOT_DEVICE_REGISTRY_ADDRESS=${iotDeviceRegistryAddress}\nVITE_MEDICAL_PLATFORM_ADDRESS=${medicalPlatformAddress}\n`;
     fs.writeFileSync(frontendEnvPath, envContent);
     console.log("💾 Frontend .env file updated");
 
@@ -101,6 +130,9 @@ async function main() {
     console.log("\n📋 Summary:");
     console.log("UserRegistry:", userRegistryAddress);
     console.log("MedicalRecords:", medicalRecordsAddress);
+    console.log("AppointmentSystem:", appointmentSystemAddress);
+    console.log("IoTDeviceRegistry:", iotDeviceRegistryAddress);
+    console.log("MedicalPlatform:", medicalPlatformAddress);
     console.log("\n🌐 Start the frontend with: cd frontend && npm run dev");
 }
 

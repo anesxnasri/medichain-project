@@ -21,14 +21,19 @@ contract AppointmentSystem is AccessControl {
         address doctor;
         uint256 dateTime;
         AppointmentStatus status;
-        string notes; // IPFS hash for detailed notes
+        string ipfsHash; // IPFS hash for detailed notes and appointment data
         uint256 createdAt;
+        address hospitalAdmin; // Track which hospital this appointment belongs to
     }
 
     uint256 public appointmentCounter;
     mapping(uint256 => Appointment) public appointments;
     mapping(address => uint256[]) public doctorAppointments;
     mapping(address => uint256[]) public patientAppointments;
+
+    // Appointment scheduling tracking
+    // doctor => dateTime => appointmentId (0 if no appointment)
+    mapping(address => mapping(uint256 => uint256)) public doctorSchedule;
 
     event AppointmentCreated(
         uint256 indexed id,
@@ -53,9 +58,10 @@ contract AppointmentSystem is AccessControl {
         address patient,
         address doctor,
         uint256 dateTime,
-        string memory notes
+        string memory ipfsHash
     ) external {
         require(dateTime > block.timestamp, "Invalid date time");
+        require(bytes(ipfsHash).length > 0, "IPFS hash cannot be empty");
 
         // Verify roles
         DataTypes.User memory patientUser = userRegistry.getUser(patient);
@@ -67,16 +73,36 @@ contract AppointmentSystem is AccessControl {
         );
         require(doctorUser.role == DataTypes.UserRole.DOCTOR, "Invalid doctor");
 
+        // Verify both are active
+        require(userRegistry.isUserActive(patient), "Patient is not active");
+        require(userRegistry.isUserActive(doctor), "Doctor is not active");
+
+        // Verify they are from the same hospital
+        address patientHospital = userRegistry.userHospital(patient);
+        address doctorHospital = userRegistry.userHospital(doctor);
+        require(
+            patientHospital == doctorHospital,
+            "Patient and doctor must be from the same hospital"
+        );
+        require(patientHospital != address(0), "Invalid hospital");
+
         // Authorization check
         // 1. Patient can book for themselves
         // 2. Assistant can book for patients in their hospital
-        // 3. Hospital Admin can book
-        if (msg.sender != patient) {
-            require(
-                userRegistry.canManageUser(msg.sender, doctor),
-                "Not authorized to book for this doctor"
-            );
-        }
+        // 3. Hospital Admin can book for their hospital's patients
+        bool isPatientBooking = msg.sender == patient;
+        bool canManagePatient = userRegistry.canManageUser(msg.sender, patient);
+
+        require(
+            isPatientBooking || canManagePatient,
+            "Not authorized to book for this patient"
+        );
+
+        // Check for scheduling conflicts
+        require(
+            checkDoctorAvailability(doctor, dateTime),
+            "Doctor already has an appointment at this time"
+        );
 
         appointmentCounter++;
 
@@ -86,12 +112,16 @@ contract AppointmentSystem is AccessControl {
             doctor: doctor,
             dateTime: dateTime,
             status: AppointmentStatus.PENDING,
-            notes: notes,
-            createdAt: block.timestamp
+            ipfsHash: ipfsHash,
+            createdAt: block.timestamp,
+            hospitalAdmin: patientHospital
         });
 
         doctorAppointments[doctor].push(appointmentCounter);
         patientAppointments[patient].push(appointmentCounter);
+
+        // Mark doctor as busy at this time
+        doctorSchedule[doctor][dateTime] = appointmentCounter;
 
         emit AppointmentCreated(
             appointmentCounter,
@@ -134,6 +164,66 @@ contract AppointmentSystem is AccessControl {
             newStatus,
             msg.sender
         );
+
+        // If cancelled or completed, free up the doctor's schedule
+        if (
+            newStatus == AppointmentStatus.CANCELLED ||
+            newStatus == AppointmentStatus.COMPLETED
+        ) {
+            doctorSchedule[apt.doctor][apt.dateTime] = 0;
+        }
+    }
+
+    // Separate cancel function for clarity
+    function cancelAppointment(uint256 appointmentId) external {
+        Appointment storage apt = appointments[appointmentId];
+        require(apt.id != 0, "Appointment not found");
+        require(
+            apt.status != AppointmentStatus.CANCELLED,
+            "Appointment already cancelled"
+        );
+        require(
+            apt.status != AppointmentStatus.COMPLETED,
+            "Cannot cancel completed appointment"
+        );
+
+        // Only patient or hospital admin can cancel
+        bool isPatient = msg.sender == apt.patient;
+        bool canManage = userRegistry.canManageUser(msg.sender, apt.patient);
+
+        require(isPatient || canManage, "Not authorized to cancel");
+
+        AppointmentStatus oldStatus = apt.status;
+        apt.status = AppointmentStatus.CANCELLED;
+
+        // Free up the doctor's schedule
+        doctorSchedule[apt.doctor][apt.dateTime] = 0;
+
+        emit AppointmentStatusUpdated(
+            appointmentId,
+            oldStatus,
+            AppointmentStatus.CANCELLED,
+            msg.sender
+        );
+    }
+
+    // Check if doctor is available at specific time
+    function checkDoctorAvailability(
+        address doctor,
+        uint256 dateTime
+    ) public view returns (bool) {
+        uint256 appointmentId = doctorSchedule[doctor][dateTime];
+
+        if (appointmentId == 0) {
+            return true; // No appointment, doctor is available
+        }
+
+        Appointment memory apt = appointments[appointmentId];
+
+        // Doctor is available if the appointment was cancelled or completed
+        return
+            apt.status == AppointmentStatus.CANCELLED ||
+            apt.status == AppointmentStatus.COMPLETED;
     }
 
     function getDoctorAppointments(
@@ -146,5 +236,26 @@ contract AppointmentSystem is AccessControl {
         address patient
     ) external view returns (uint256[] memory) {
         return patientAppointments[patient];
+    }
+
+    // Get hospital statistics
+    function getHospitalAppointmentCount(
+        address hospitalAdmin
+    ) external view returns (uint256) {
+        require(
+            userRegistry.userRoles(hospitalAdmin) ==
+                DataTypes.UserRole.HOSPITAL_ADMIN,
+            "Not a hospital admin"
+        );
+
+        uint256 count = 0;
+
+        for (uint256 i = 1; i <= appointmentCounter; i++) {
+            if (appointments[i].hospitalAdmin == hospitalAdmin) {
+                count++;
+            }
+        }
+
+        return count;
     }
 }
