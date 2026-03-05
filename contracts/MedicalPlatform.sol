@@ -2,7 +2,7 @@
 pragma solidity ^0.8.19;
 
 import "./core/UserRegistry.sol";
-import "./services/MedicalRecords.sol";
+import "./core/MedicalRecords.sol";
 import "./services/AppointmentSystem.sol";
 import "./services/IoTDeviceRegistry.sol";
 import "./utils/DataTypes.sol";

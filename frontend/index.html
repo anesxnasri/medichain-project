@@ -1,13 +1,39 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <!-- THE ULTIMATE POLYFILL BLOCK -->
+  <script>
+    // 1. Force Global
+    window.global = window;
+
+    // 2. Force Process (The root cause)
+    window.process = {
+      env: { DEBUG: undefined },
+      version: '',
+      nextTick: function (callback) { setTimeout(callback, 0); },
+      browser: true
+    };
+  </script>
+
+  <!-- 3. Load Buffer from CDN -->
+  <script src="https://bundle.run/buffer@6.0.3"></script>
+  <script>
+    if (typeof window.buffer !== 'undefined') {
+      window.Buffer = window.buffer.Buffer;
+    }
+  </script>
+  <!-- END POLYFILL BLOCK -->
+
+  <title>MediChain</title>
+</head>
+
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+
 </html>

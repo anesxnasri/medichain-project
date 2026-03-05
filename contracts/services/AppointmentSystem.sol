@@ -30,6 +30,11 @@ contract AppointmentSystem is AccessControl {
     mapping(uint256 => Appointment) public appointments;
     mapping(address => uint256[]) public doctorAppointments;
     mapping(address => uint256[]) public patientAppointments;
+    mapping(bytes32 => uint256[]) public idAppointments; // patientIdHash => appointmentIds
+
+    // doctor => dayOfWeek => DoctorSchedule
+    mapping(address => mapping(uint8 => DataTypes.DoctorSchedule))
+        public doctorSchedules;
 
     // Appointment scheduling tracking
     // doctor => dateTime => appointmentId (0 if no appointment)
@@ -38,9 +43,17 @@ contract AppointmentSystem is AccessControl {
     event AppointmentCreated(
         uint256 indexed id,
         address indexed patient,
-        address indexed doctor,
+        bytes32 indexed patientIdHash,
+        address doctor,
         uint256 dateTime,
         address createdBy
+    );
+
+    event DoctorScheduleUpdated(
+        address indexed doctor,
+        uint8 dayOfWeek,
+        uint16 startMinute,
+        uint16 endMinute
     );
 
     event AppointmentStatusUpdated(
@@ -126,9 +139,93 @@ contract AppointmentSystem is AccessControl {
         emit AppointmentCreated(
             appointmentCounter,
             patient,
+            bytes32(0),
             doctor,
             dateTime,
             msg.sender
+        );
+    }
+
+    function bookAppointmentByID(
+        bytes32 patientIdHash,
+        address doctor,
+        uint256 dateTime,
+        string memory ipfsHash
+    ) external {
+        require(dateTime > block.timestamp, "Invalid date time");
+        require(patientIdHash != bytes32(0), "Invalid ID hash");
+
+        address patient = userRegistry.idToWallet(patientIdHash);
+        address doctorHospital = userRegistry.userHospital(doctor);
+        require(doctorHospital != address(0), "Invalid doctor hospital");
+
+        // Authorization
+        bool canManage = userRegistry.canManageUser(msg.sender, doctor);
+        require(
+            canManage || (patient != address(0) && msg.sender == patient),
+            "Not authorized"
+        );
+
+        // Check availability
+        require(checkDoctorAvailability(doctor, dateTime), "Doctor busy");
+
+        appointmentCounter++;
+        appointments[appointmentCounter] = Appointment({
+            id: appointmentCounter,
+            patient: patient,
+            doctor: doctor,
+            dateTime: dateTime,
+            status: AppointmentStatus.PENDING,
+            ipfsHash: ipfsHash,
+            createdAt: block.timestamp,
+            hospitalAdmin: doctorHospital
+        });
+
+        doctorAppointments[doctor].push(appointmentCounter);
+        idAppointments[patientIdHash].push(appointmentCounter);
+        if (patient != address(0)) {
+            patientAppointments[patient].push(appointmentCounter);
+        }
+
+        doctorSchedule[doctor][dateTime] = appointmentCounter;
+
+        emit AppointmentCreated(
+            appointmentCounter,
+            patient,
+            patientIdHash,
+            doctor,
+            dateTime,
+            msg.sender
+        );
+    }
+
+    function setDoctorSchedule(
+        uint8 dayOfWeek,
+        uint16 startMinute,
+        uint16 endMinute,
+        uint16 slotDuration
+    ) external {
+        require(dayOfWeek <= 6, "Invalid day");
+        require(startMinute < endMinute, "Invalid time range");
+        require(slotDuration > 0, "Invalid duration");
+        require(
+            userRegistry.userRoles(msg.sender) == DataTypes.UserRole.DOCTOR,
+            "Only doctors"
+        );
+
+        doctorSchedules[msg.sender][dayOfWeek] = DataTypes.DoctorSchedule({
+            doctor: msg.sender,
+            dayOfWeek: dayOfWeek,
+            startMinute: startMinute,
+            endMinute: endMinute,
+            slotDuration: slotDuration
+        });
+
+        emit DoctorScheduleUpdated(
+            msg.sender,
+            dayOfWeek,
+            startMinute,
+            endMinute
         );
     }
 
@@ -224,6 +321,12 @@ contract AppointmentSystem is AccessControl {
         return
             apt.status == AppointmentStatus.CANCELLED ||
             apt.status == AppointmentStatus.COMPLETED;
+    }
+
+    function getIdAppointments(
+        bytes32 patientIdHash
+    ) external view returns (uint256[] memory) {
+        return idAppointments[patientIdHash];
     }
 
     function getDoctorAppointments(

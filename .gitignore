@@ -1,32 +1,80 @@
-# Hardhat
+# ─── Build Outputs ───────────────────────────────────────────────────────────
 artifacts/
 cache/
 coverage/
 coverage.json
 typechain/
 typechain-types/
+backend/dist/
 
-# Node
+# ─── Node / Python deps ───────────────────────────────────────────────────────
 node_modules/
 npm-debug.log
 yarn-error.log
+frontend/node_modules/
+frontend/dist/
+frontend/build/
+.venv/
 
-# Environment variables
+# ─── Environment & Secrets ───────────────────────────────────────────────────
 .env
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
-
-# Frontend
-frontend/node_modules/
-frontend/dist/
+backend/.env
 frontend/.env
 frontend/.env.local
-frontend/build/
+.doctor-key.json
+.hospital-admin-key.json
 
-# Misc
+# ─── README / Documentation / Reports ────────────────────────────────────────
+README.md
+backend/README.md
+*.md
+
+# ─── Database Migrations & Seeds ─────────────────────────────────────────────
+backend/prisma/migrations/
+backend/prisma/seed.ts
+
+# ─── Deployment & Utility Scripts ────────────────────────────────────────────
+scripts/
+backend/scripts/
+
+# ─── Test Files ──────────────────────────────────────────────────────────────
+test/
+backend/test/
+
+# ─── IoT Simulation ──────────────────────────────────────────────────────────
+iot_simulation/
+
+# ─── Deployed addresses (runtime state) ──────────────────────────────────────
+deployed-addresses.json
+
+# ─── Scratch / accidental files ──────────────────────────────────────────────
+b_mr.txt
+f_mr.txt
+"ql -U postgres -d medichain_db -t -c SELECT * FROM relayer_nonces;"
+"t p = new PrismaClient();"
+"tgres -d medichain_db -P pager=off -c SELECT address, \"nextNonce\" FROM relayer_nonces;"
+ql*
+tgres*
+t\ p*
+
+# ─── Backend one-off fix/check scripts ───────────────────────────────────────
+backend/check-users.ts
+backend/fix-database.ts
+backend/fix-my-admin.ts
+backend/fix-real-wallet.js
+backend/setup-env.js
+backend/sync-new-admin.ts
+backend/test-blockchain-direct.ts
+backend/test-logic.js
+backend/register-sepolia-admin.js
+backend/verify-sepolia.js
+
+# ─── Misc ─────────────────────────────────────────────────────────────────────
 .DS_Store
 Thumbs.db
-deployed-addresses.json
 docs/
+logs/

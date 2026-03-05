@@ -1,0 +1,7 @@
+{
+  "minimalForwarder": "0xf825ac88B042e9E31Ce18bAaE18EF8c31Eae7C8f",
+  "forwarder": "0xf825ac88B042e9E31Ce18bAaE18EF8c31Eae7C8f",
+  "userRegistry": "0x1B12E8EF4710Fe37Bc5D6094FAB9D6c1881E97E6",
+  "medicalRecords": "0x7f64AC8A3818a61B0d54eEF86eA7a150270D559D",
+  "appointmentSystem": "0x3f523b74b70aac74a726F35bF0C1533666fFB079"
+}

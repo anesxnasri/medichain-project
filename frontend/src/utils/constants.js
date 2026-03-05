@@ -1,3 +1,6 @@
+import { ethers } from 'ethers';
+import contractAddresses from '../contract-addresses.json';
+
 export const ROLES = {
     NONE: 0,
     SUPER_ADMIN: 1,
@@ -5,7 +8,8 @@ export const ROLES = {
     DOCTOR: 3,
     PATIENT: 4,
     IOT_DEVICE: 5,
-    ASSISTANT: 6
+    ASSISTANT: 6,
+    GUEST: 7
 };
 
 export const ROLE_NAMES = {
@@ -15,13 +19,15 @@ export const ROLE_NAMES = {
     3: 'Doctor',
     4: 'Patient',
     5: 'IoT Device',
-    6: 'Assistant'
+    6: 'Assistant',
+    7: 'Guest'
 };
 
 export const CONTRACT_ADDRESSES = {
-    USER_REGISTRY: import.meta.env.VITE_USER_REGISTRY_ADDRESS || '',
-    MEDICAL_RECORDS: import.meta.env.VITE_MEDICAL_RECORDS_ADDRESS || '',
-    APPOINTMENT_SYSTEM: import.meta.env.VITE_APPOINTMENT_SYSTEM_ADDRESS || ''
+    USER_REGISTRY: import.meta.env.VITE_USER_REGISTRY_ADDRESS || contractAddresses.userRegistry || '',
+    MEDICAL_RECORDS: import.meta.env.VITE_MEDICAL_RECORDS_ADDRESS || contractAddresses.medicalRecords || '',
+    APPOINTMENT_SYSTEM: import.meta.env.VITE_APPOINTMENT_SYSTEM_ADDRESS || contractAddresses.appointmentSystem || '',
+    FORWARDER: import.meta.env.VITE_FORWARDER_ADDRESS || contractAddresses.forwarder || ''
 };
 
 export const truncateAddress = (address) => {
@@ -32,9 +38,15 @@ export const truncateAddress = (address) => {
 export const formatDate = (timestamp) => {
     if (!timestamp) return '';
     const date = new Date(Number(timestamp) * 1000);
-    return date.toLocaleString();
+    return date.toLocaleDateString();
 };
 
-export const hashString = (str) => {
-    return ethers.encodeBytes32String(str.substring(0, 31));
+export const formatTime = (timestamp) => {
+    if (!timestamp) return '';
+    const date = new Date(Number(timestamp) * 1000);
+    return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+};
+
+export const hashString = (value) => {
+    return ethers.keccak256(ethers.toUtf8Bytes(value));
 };

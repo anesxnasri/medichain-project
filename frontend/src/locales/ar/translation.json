@@ -1,0 +1,425 @@
+{
+  "welcome": "مرحبًا",
+  "dashboard": "لوحة التحكم",
+  "patients": "المرضى",
+  "records": "السجلات الطبية",
+  "appointments": {
+    "label": "المواعيد",
+    "titles": {
+      "upcoming": "المواعيد القادمة",
+      "history": "سجل المواعيد"
+    },
+    "table": {
+      "patient_doctor_name": "اسم المريض/الطبيب",
+      "date_time": "التاريخ والوقت",
+      "status": "الحالة",
+      "actions": "الإجراءات",
+      "phone": "الهاتف",
+      "reason": "السبب"
+    },
+    "status": {
+      "pending": "قيد الانتظار",
+      "confirmed": "مؤكد",
+      "cancelled": "ملغى",
+      "completed": "مكتمل"
+    },
+    "actions": {
+      "approve": "قبول",
+      "reject": "رفض",
+      "reschedule": "إعادة جدولة",
+      "view_details": "عرض التفاصيل"
+    },
+    "filters": {
+      "upcoming": "القادمة",
+      "all": "الكل",
+      "past": "السابقة"
+    },
+    "stats": {
+      "today": "اليوم",
+      "pending": "قيد الانتظار",
+      "confirmed": "مؤكد"
+    },
+    "today_count": "{{count}} موعد اليوم",
+    "today_count_other": "{{count}} مواعيد اليوم",
+    "no_today": "لا توجد مواعيد مجدولة اليوم",
+    "unknown": "غير معروف",
+    "not_available": "غير متوفر",
+    "general_consultation": "استشارة عامة",
+    "empty": {
+      "title": "لا توجد مواعيد",
+      "upcoming": "جدول مواعيدك القادمة فارغ. اطلب متابعات من صفحة المرضى.",
+      "filtered": "لا توجد مواعيد تطابق هذا الفلتر."
+    }
+  },
+  "settings": "الإعدادات",
+  "logout": "تسجيل الخروج",
+  "connect_wallet": "ربط المحفظة",
+  "profile": "الملف الشخصي",
+  "network_stats": "إحصائيات الشبكة",
+  "doctors": "الأطباء",
+  "staff": "الطاقم",
+  "my_records": "سجلاتي الطبية",
+  "my_appointments": "مواعيدي",
+  "booking": "الحجوزات",
+  "sidebar": {
+    "brand_name": "MediChain",
+    "brand_tagline": "الرعاية الصحية",
+    "dashboard": "لوحة التحكم",
+    "patients": "المرضى",
+    "appointments": "المواعيد",
+    "records": "السجلات الطبية",
+    "network_stats": "إحصائيات الشبكة",
+    "doctors": "الأطباء",
+    "staff": "الطاقم",
+    "my_records": "سجلاتي الطبية",
+    "my_appointments": "مواعيدي",
+    "tasks": "المهام",
+    "booking": "الحجوزات",
+    "logout": "تسجيل الخروج"
+  },
+  "navbar": {
+    "brand_name": "MediChain",
+    "brand_tagline": "صحة لامركزية",
+    "connect_wallet": "ربط المحفظة",
+    "connecting": "جارٍ الاتصال...",
+    "status": {
+      "online": "متصل",
+      "offline": "غير متصل"
+    },
+    "roles": {
+      "none": "بدون",
+      "super_admin": "مدير عام",
+      "hospital_admin": "مدير المستشفى",
+      "doctor": "طبيب",
+      "patient": "مريض",
+      "iot_device": "جهاز إنترنت الأشياء",
+      "assistant": "مساعد",
+      "guest": "زائر"
+    }
+  },
+  "dashboard": {
+    "header": {
+      "welcome": "مرحبًا، {{name}}",
+      "default_doctor": "الطبيب",
+      "specialization_fallback": "أخصائي طبي",
+      "hospital_fallback": "مستشفى MediChain"
+    },
+    "tabs": {
+      "new_record": "سجل جديد",
+      "patient_history": "سجل المريض"
+    },
+    "messages": {
+      "encrypting_uploading": "جارٍ تشفير ورفع البيانات الطبية...",
+      "securing_blockchain": "جارٍ تأمين السجل على البلوك تشين (بدون غاز)...",
+      "record_created_success": "تم تشفير السجل الطبي وإضافته إلى البلوك تشين بنجاح!",
+      "create_failed": "فشل إنشاء السجل",
+      "fetching_indexed_records": "جارٍ جلب السجلات من قاعدة البيانات المفهرسة...",
+      "no_records_found": "لم يتم العثور على سجلات لهذا الرقم.",
+      "search_error": "حدث خطأ أثناء البحث في السجلات"
+    },
+    "form": {
+      "create_title": "إنشاء سجل طبي",
+      "patient_national_id_label": "الرقم الوطني للمريض",
+      "patient_national_id_placeholder": "أدخل الرقم لربط السجل",
+      "diagnosis_label": "التشخيص",
+      "diagnosis_placeholder": "أدخل التشخيص الأساسي...",
+      "medications_label": "الأدوية والجرعات",
+      "medications_placeholder": "اكتب الأدوية الموصوفة...",
+      "notes_label": "ملاحظات إضافية",
+      "notes_placeholder": "أي ملاحظات أخرى...",
+      "processing": "جارٍ المعالجة...",
+      "submit": "توقيع وحفظ في البلوك تشين"
+    },
+    "search": {
+      "title": "البحث في سجل المريض",
+      "placeholder": "أدخل الرقم الوطني للمريض",
+      "button": "بحث",
+      "empty_state": "أدخل رقمًا لعرض السجل الطبي"
+    },
+    "records": {
+      "record_badge": "سجل طبي",
+      "view_full_details": "عرض التفاصيل الكاملة"
+    },
+    "stats": {
+      "title": "إحصائيات سريعة",
+      "today": "اليوم",
+      "total": "الإجمالي",
+      "total_patients": "إجمالي المرضى",
+      "appointments": "المواعيد"
+    },
+    "appointments": {
+      "title": "المواعيد القادمة",
+      "unknown_patient": "مريض غير معروف",
+      "tbd": "يُحدد لاحقًا",
+      "start_consultation": "بدء الاستشارة",
+      "no_scheduled": "لا توجد مواعيد مجدولة",
+      "view_full_schedule": "عرض الجدول الكامل"
+    },
+    "recent_activity": {
+      "title": "النشاط الأخير",
+      "table": {
+        "patient_name": "اسم المريض",
+        "date": "التاريخ",
+        "status": "الحالة"
+      }
+    },
+    "common": {
+      "doctor_prefix": "د. {{name}}"
+    }
+  },
+  "consultation": {
+    "loading": {
+      "initializing_context": "جارٍ تهيئة السياق الطبي..."
+    },
+    "error": {
+      "title": "خطأ في الاستشارة",
+      "back_to_dashboard": "العودة إلى لوحة التحكم"
+    },
+    "header": {
+      "active_consultation": "استشارة نشطة",
+      "session_id": "رقم الجلسة",
+      "on_chain_verified": "موثق على البلوك تشين"
+    },
+    "actions": {
+      "save_and_mint": "حفظ وسك السجل",
+      "processing": "جارٍ المعالجة..."
+    },
+    "patient_card": {
+      "blood_type": "فصيلة الدم",
+      "status": "الحالة",
+      "stable": "مستقر",
+      "joined": "تاريخ الانضمام",
+      "primary_care": "الرعاية الأساسية",
+      "medichain_network": "شبكة MediChain"
+    },
+    "allergies": {
+      "title": "الحساسية والمخاطر",
+      "none_reported": "لا توجد حساسية معروفة مُسجلة."
+    },
+    "history": {
+      "title": "الزيارات الأخيرة",
+      "view_full_history": "عرض السجل الكامل",
+      "general_checkup": "فحص عام",
+      "sample_note": "أبلغ المريض عن إرهاق بسيط ونقص في الفيتامينات..."
+    },
+    "form": {
+      "findings_title": "نتائج الاستشارة",
+      "diagnosis_label": "التشخيص النهائي",
+      "diagnosis_placeholder": "أدخل التشخيص السريري والملاحظات الأساسية...",
+      "prescription_label": "الوصفة والجرعات",
+      "prescription_placeholder": "اكتب الأدوية وتعليمات الجرعات والمدة...",
+      "notes_label": "ملاحظات وتوصيات سريرية",
+      "notes_placeholder": "ملاحظات داخلية أو نصائح نمط حياة أو تفاصيل الإحالة...",
+      "required": "مطلوب",
+      "optional": "اختياري"
+    },
+    "privacy": {
+      "title": "الخصوصية وسلامة البلوك تشين",
+      "description_prefix": "عند حفظ هذا السجل، سيتم",
+      "description_emphasis": "تشفير البيانات باستخدام المفتاح العام للمريض",
+      "description_suffix": "لا يمكن فك تشفير هذا السجل إلا للمريض والطاقم الطبي المصرح لهم. سيتم تخزين بصمة السجل بشكل غير قابل للتغيير على البلوك تشين."
+    },
+    "messages": {
+      "patient_identity_missing": "هوية المريض مفقودة من سياق الموعد",
+      "load_context_error": "تعذر تحميل سياق الاستشارة.",
+      "blockchain_connection_unavailable": "اتصال البلوك تشين غير متاح. تأكد من اتصال المحفظة وتشغيل عقدة Hardhat.",
+      "smart_contract_unavailable": "العقد الذكي غير متاح. تحقق من نشر العقود ثم حدّث الصفحة.",
+      "doctor_key_missing": "مفتاح الطبيب العام غير موجود. يرجى تسجيل الدخول مرة أخرى لمزامنة مفتاح التشفير.",
+      "patient_key_missing": "لا يملك هذا المريض مفتاح تشفير مسجلاً. يجب عليه تفعيل حسابه أولاً.",
+      "success_minted": "نجاح! تم تشفير السجل الطبي ورفعه إلى IPFS وسكه على السلسلة.",
+      "secure_save_error": "خطأ أثناء حفظ السجل"
+    },
+    "defaults": {
+      "specialist": "أخصائي",
+      "medical_specialist": "أخصائي طبي",
+      "clinic_id": "MediChain_Clinic"
+    },
+    "common": {
+      "doctor_prefix": "د. {{name}}",
+      "not_available": "غير متوفر"
+    }
+  },
+  "medical_records": {
+    "title": {
+      "my_records": "سجلاتي الطبية",
+      "patient_records": "السجلات الطبية"
+    },
+    "doctor_name_label": "اسم الطبيب",
+    "date_label": "التاريخ",
+    "encrypted": "مشفّر",
+    "decrypt_button": "فك التشفير وعرض",
+    "decrypting": "جارٍ فك التشفير...",
+    "alerts": {
+      "decryption_success": "تم فك التشفير بنجاح!",
+      "decryption_failed": "فشل فك التشفير",
+      "allow_popups": "يرجى السماح بالنوافذ المنبثقة لعرض السجل بعد فك التشفير."
+    },
+    "common": {
+      "unknown_error": "خطأ غير معروف"
+    }
+  },
+  "home": {
+    "hero": {
+      "badge": "رعاية صحية لامركزية",
+      "title_line1": "صحتك،",
+      "title_line2": "تحكمك الكامل.",
+      "description": "أمّن بياناتك الطبية بخصوصية وشفافية وتحكم وصول موجّه للمريض عبر تقنية البلوك تشين."
+    },
+    "buttons": {
+      "connect_wallet": "ربط المحفظة",
+      "get_started": "ابدأ الآن",
+      "login_doctor": "تسجيل الدخول كطبيب",
+      "login_patient": "تسجيل الدخول كمريض",
+      "go_to_dashboard": "الانتقال إلى لوحة التحكم",
+      "logging_in": "جارٍ تسجيل الدخول...",
+      "connecting": "جارٍ الاتصال..."
+    },
+    "role_selection": {
+      "title": "اختيار الدور"
+    },
+    "wallet_connected": "تم ربط المحفظة",
+    "fetching_profile": "جارٍ جلب الملف الشخصي...",
+    "features": {
+      "security": {
+        "title": "أمان غير قابل للتلاعب",
+        "description": "تُخزَّن السجلات عبر IPFS وتُثبَّت على بلوك تشين Ethereum مما يجعلها دائمة ومحمية من العبث."
+      },
+      "privacy": {
+        "title": "خصوصية دقيقة",
+        "description": "أنت من يحدد من يمكنه رؤية بياناتك. امنح أو اسحب صلاحيات الوصول للأطباء والمستشفيات فورًا."
+      },
+      "global_access": {
+        "title": "وصول عالمي",
+        "description": "اطّلع على تاريخك الطبي من أي مكان في العالم دون ملفات ورقية أو انتظار لنقل السجلات."
+      }
+    },
+    "stats": {
+      "uptime": "الجاهزية",
+      "data_breaches": "اختراقات البيانات",
+      "availability": "التوفر",
+      "powered": "مدعوم"
+    },
+    "cta": {
+      "title": "جاهز للتحكم الكامل؟",
+      "description": "انضم إلى آلاف المرضى ومقدمي الرعاية الصحية الذين يستخدمون MediChain بالفعل.",
+      "ipfs_storage": "تخزين IPFS",
+      "evm_compatible": "متوافق مع EVM"
+    },
+    "unregistered": {
+      "title": "حساب غير مسجل (الدور 0)",
+      "description": "أنشأ تسجيل Gmail محفظة العنوان أدناه. ولأنها غير مسجلة على البلوك تشين، تم توجيهك إلى عرض IoT العام.",
+      "solution": "الحل: استخدم هذا العنوان في سكربت add-hospital-admin.cjs أو deploy-and-setup.cjs لتعيين الصلاحيات الصحيحة."
+    }
+  },
+  "patients_page": {
+    "title": "مرضاي",
+    "subtitle": "اعرض السجلات واطلب المواعيد لمرضاك",
+    "search_placeholder": "ابحث بالاسم أو عنوان المحفظة...",
+    "details": {
+      "medical_details": "التفاصيل الطبية",
+      "last_visit": "آخر زيارة",
+      "condition": "الحالة",
+      "age_gender": "العمر/الجنس",
+      "has_allergies": "لديه حساسية"
+    },
+    "actions": {
+      "view_medical_record": "عرض السجل الطبي",
+      "start_consultation": "بدء الاستشارة"
+    },
+    "empty": {
+      "no_patients_found": "لم يتم العثور على مرضى",
+      "assigned_patients_hint": "سيظهر المرضى المعيّنون هنا"
+    },
+    "common": {
+      "unknown": "غير معروف",
+      "not_available": "غير متوفر"
+    }
+  },
+  "shared_ui": {
+    "common": {
+      "unknown_error": "خطأ غير معروف",
+      "to_be_determined": "يُحدد لاحقًا"
+    },
+    "emergency_access": {
+      "title": "وصول طارئ",
+      "warning": "سيتم تسجيل هذا الإجراء بشكل دائم على البلوك تشين. استخدمه فقط في الحالات المهددة للحياة.",
+      "reason_label": "سبب الوصول الطارئ",
+      "reason_placeholder": "اشرح الحالة الطبية الطارئة ولماذا يتطلب الأمر وصولًا فوريًا...",
+      "reason_required": "يرجى إدخال سبب للتجاوز الطارئ.",
+      "confirm": "تأكيد",
+      "cancel": "إلغاء",
+      "close": "إغلاق",
+      "loading": "جارٍ البث إلى البلوك تشين...",
+      "granted": "تم منح الوصول الطارئ. تم تسجيل الإجراء على البلوك تشين.",
+      "failed": "فشل الوصول الطارئ",
+      "notice": "تنبيه: إساءة استخدام هذه الميزة ستؤدي إلى سحب الترخيص الطبي فورًا وإجراءات قانونية محتملة. تتم مراجعة جميع حالات التجاوز من قبل الهيئة الصحية العليا."
+    },
+    "loading": {
+      "encrypted_vault": "جارٍ تحميل الخزنة المشفرة...",
+      "signing": "جارٍ التوقيع...",
+      "broadcasting": "جارٍ البث إلى البلوك تشين...",
+      "confirming": "جارٍ التأكيد...",
+      "pending_requests": "جارٍ تحميل الطلبات المعلقة..."
+    },
+    "modals": {
+      "actions": {
+        "confirm": "تأكيد",
+        "cancel": "إلغاء",
+        "close": "إغلاق",
+        "grant_access": "منح الوصول"
+      },
+      "emergency": {
+        "title": "وصول طارئ",
+        "warning": "سيتم تسجيل هذا الإجراء بشكل دائم على البلوك تشين. استخدمه فقط في الحالات المهددة للحياة.",
+        "reason_label": "سبب الوصول الطارئ",
+        "reason_placeholder": "اشرح الحالة الطبية الطارئة ولماذا يتطلب الأمر وصولًا فوريًا...",
+        "reason_required": "يرجى إدخال سبب للتجاوز الطارئ.",
+        "granted": "تم منح الوصول الطارئ. تم تسجيل الإجراء على البلوك تشين.",
+        "failed": "فشل الوصول الطارئ",
+        "notice": "تنبيه: إساءة استخدام هذه الميزة ستؤدي إلى سحب الترخيص الطبي فورًا وإجراءات قانونية محتملة. تتم مراجعة جميع حالات التجاوز من قبل الهيئة الصحية العليا."
+      },
+      "access": {
+        "title": "منح الوصول",
+        "description": "امنح أو اسحب وصول الأطباء إلى سجلاتك (بدون غاز)",
+        "wallet_placeholder": "عنوان محفظة الطبيب (0x...)",
+        "grant_success": "تم منح الوصول بنجاح!",
+        "grant_failed": "فشل منح الوصول",
+        "revoke_success": "تم سحب الوصول بنجاح!",
+        "revoke_failed": "فشل سحب الوصول",
+        "registration_requests": "طلبات التسجيل",
+        "registration_subtitle": "تحقق وعيّن الأدوار للمستخدمين الذين طلبوا الوصول.",
+        "pending_count": "{{count}} معلّق",
+        "no_pending": "لا توجد طلبات معلقة",
+        "no_pending_hint": "سيظهر هنا المستخدمون الجدد الذين يسجلون الدخول دون دعوة لاعتمادهم.",
+        "guest": "زائر",
+        "review_request": "مراجعة الطلب",
+        "assign_role_department": "عيّن الدور والقسم إلى",
+        "medical_doctor": "طبيب",
+        "support_staff": "طاقم دعم",
+        "full_name": "الاسم الكامل",
+        "enter_full_name": "أدخل الاسم الكامل",
+        "specialization": "التخصص",
+        "specialization_example": "مثال: أمراض القلب",
+        "license_no": "رقم الترخيص",
+        "required": "مطلوب",
+        "department": "القسم",
+        "departments": {
+          "administrative": "إداري",
+          "radiology": "الأشعة",
+          "nursing": "التمريض",
+          "emergency": "الطوارئ"
+        }
+      },
+      "schedule": {
+        "title": "تأكيد الجدولة",
+        "subtitle": "ثبّت موعد الاستشارة",
+        "patient": "المريض",
+        "request_type": "نوع الطلب",
+        "follow_up_session": "جلسة متابعة",
+        "select_datetime": "اختر تاريخ ووقت الاستشارة",
+        "select_valid_datetime": "يرجى اختيار تاريخ ووقت صالحين.",
+        "date_in_past": "لا يمكن أن يكون التاريخ المحدد في الماضي."
+      }
+    }
+  }
+}

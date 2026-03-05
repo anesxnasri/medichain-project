@@ -14,6 +14,7 @@
     "include": [
         "./scripts",
         "./test",
-        "./hardhat.config.js"
+        "./hardhat.config.cjs",
+        "./hardhat.env.d.ts"
     ]
 }

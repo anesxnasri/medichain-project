@@ -1,0 +1,425 @@
+{
+  "welcome": "Welcome",
+  "dashboard": "Dashboard",
+  "patients": "Patients",
+  "records": "Medical Records",
+  "appointments": {
+    "label": "Appointments",
+    "titles": {
+      "upcoming": "Upcoming Appointments",
+      "history": "Appointment History"
+    },
+    "table": {
+      "patient_doctor_name": "Patient/Doctor Name",
+      "date_time": "Date & Time",
+      "status": "Status",
+      "actions": "Actions",
+      "phone": "Phone",
+      "reason": "Reason"
+    },
+    "status": {
+      "pending": "Pending",
+      "confirmed": "Confirmed",
+      "cancelled": "Cancelled",
+      "completed": "Completed"
+    },
+    "actions": {
+      "approve": "Approve",
+      "reject": "Reject",
+      "reschedule": "Reschedule",
+      "view_details": "View Details"
+    },
+    "filters": {
+      "upcoming": "Upcoming",
+      "all": "All",
+      "past": "Past"
+    },
+    "stats": {
+      "today": "Today",
+      "pending": "Pending",
+      "confirmed": "Confirmed"
+    },
+    "today_count": "{{count}} appointment today",
+    "today_count_other": "{{count}} appointments today",
+    "no_today": "No appointments scheduled for today",
+    "unknown": "Unknown",
+    "not_available": "N/A",
+    "general_consultation": "General consultation",
+    "empty": {
+      "title": "No Appointments",
+      "upcoming": "Your upcoming schedule is clear. Request follow-ups from the Patients page.",
+      "filtered": "No appointments match this filter."
+    }
+  },
+  "settings": "Settings",
+  "logout": "Logout",
+  "connect_wallet": "Connect Wallet",
+  "profile": "Profile",
+  "network_stats": "Network Stats",
+  "doctors": "Doctors",
+  "staff": "Staff",
+  "my_records": "My Records",
+  "my_appointments": "My Appointments",
+  "booking": "Booking",
+  "sidebar": {
+    "brand_name": "MediChain",
+    "brand_tagline": "Healthcare",
+    "dashboard": "Dashboard",
+    "patients": "Patients",
+    "appointments": "Appointments",
+    "records": "Medical Records",
+    "network_stats": "Network Stats",
+    "doctors": "Doctors",
+    "staff": "Staff",
+    "my_records": "My Records",
+    "my_appointments": "My Appointments",
+    "tasks": "Tasks",
+    "booking": "Booking",
+    "logout": "Logout"
+  },
+  "navbar": {
+    "brand_name": "MediChain",
+    "brand_tagline": "Decentralized Health",
+    "connect_wallet": "Connect Wallet",
+    "connecting": "Connecting...",
+    "status": {
+      "online": "Online",
+      "offline": "Offline"
+    },
+    "roles": {
+      "none": "None",
+      "super_admin": "Super Admin",
+      "hospital_admin": "Hospital Admin",
+      "doctor": "Doctor",
+      "patient": "Patient",
+      "iot_device": "IoT Device",
+      "assistant": "Assistant",
+      "guest": "Guest"
+    }
+  },
+  "dashboard": {
+    "header": {
+      "welcome": "Welcome, {{name}}",
+      "default_doctor": "Doctor",
+      "specialization_fallback": "Medical Specialist",
+      "hospital_fallback": "MediChain Hospital"
+    },
+    "tabs": {
+      "new_record": "New Record",
+      "patient_history": "Patient History"
+    },
+    "messages": {
+      "encrypting_uploading": "Encrypting and uploading medical data...",
+      "securing_blockchain": "Securing record on blockchain (Gasless)...",
+      "record_created_success": "Medical record successfully encrypted and added to blockchain!",
+      "create_failed": "Failed to create record",
+      "fetching_indexed_records": "Fetching records from indexed database...",
+      "no_records_found": "No records found for this ID.",
+      "search_error": "Error searching records"
+    },
+    "form": {
+      "create_title": "Create Medical Record",
+      "patient_national_id_label": "Patient National ID",
+      "patient_national_id_placeholder": "Enter ID to link record",
+      "diagnosis_label": "Diagnosis",
+      "diagnosis_placeholder": "Enter primary diagnosis...",
+      "medications_label": "Medications & Dosage",
+      "medications_placeholder": "List prescribed medications...",
+      "notes_label": "Additional Notes",
+      "notes_placeholder": "Any other observations...",
+      "processing": "Processing...",
+      "submit": "Sign & Save to Blockchain"
+    },
+    "search": {
+      "title": "Search Patient History",
+      "placeholder": "Enter Patient National ID",
+      "button": "Search",
+      "empty_state": "Enter an ID to view medical history"
+    },
+    "records": {
+      "record_badge": "Medical Record",
+      "view_full_details": "View Full Details"
+    },
+    "stats": {
+      "title": "Quick Stats",
+      "today": "Today",
+      "total": "Total",
+      "total_patients": "Total Patients",
+      "appointments": "Appointments"
+    },
+    "appointments": {
+      "title": "Upcoming Appointments",
+      "unknown_patient": "Unknown Patient",
+      "tbd": "TBD",
+      "start_consultation": "Start Consultation",
+      "no_scheduled": "No scheduled appointments",
+      "view_full_schedule": "View Full Schedule"
+    },
+    "recent_activity": {
+      "title": "Recent Activity",
+      "table": {
+        "patient_name": "Patient Name",
+        "date": "Date",
+        "status": "Status"
+      }
+    },
+    "common": {
+      "doctor_prefix": "Dr. {{name}}"
+    }
+  },
+  "consultation": {
+    "loading": {
+      "initializing_context": "Initializing Medical Context..."
+    },
+    "error": {
+      "title": "Consultation Error",
+      "back_to_dashboard": "Back to Dashboard"
+    },
+    "header": {
+      "active_consultation": "Active Consultation",
+      "session_id": "Session ID",
+      "on_chain_verified": "On-Chain Verified"
+    },
+    "actions": {
+      "save_and_mint": "Save & Mint Record",
+      "processing": "Processing..."
+    },
+    "patient_card": {
+      "blood_type": "Blood Type",
+      "status": "Status",
+      "stable": "Stable",
+      "joined": "Joined",
+      "primary_care": "Primary Care",
+      "medichain_network": "MediChain Network"
+    },
+    "allergies": {
+      "title": "Allergies & Risks",
+      "none_reported": "No known allergies reported."
+    },
+    "history": {
+      "title": "Recent Visits",
+      "view_full_history": "View Full History",
+      "general_checkup": "General Checkup",
+      "sample_note": "Patient reported mild fatigue and vitamin deficiency..."
+    },
+    "form": {
+      "findings_title": "Consultation Findings",
+      "diagnosis_label": "Final Diagnosis",
+      "diagnosis_placeholder": "Enter clinical diagnosis and primary observations...",
+      "prescription_label": "Prescription & Dosage",
+      "prescription_placeholder": "List medications, dosage instructions, and duration...",
+      "notes_label": "Clinical Notes & Recommendations",
+      "notes_placeholder": "Internal notes, lifestyle advice, or referral details...",
+      "required": "Required",
+      "optional": "Optional"
+    },
+    "privacy": {
+      "title": "Privacy & Blockchain Integrity",
+      "description_prefix": "By saving this record, the data will be",
+      "description_emphasis": "encrypted with the patient's public key",
+      "description_suffix": "Only the patient and authorized medical staff can decrypt this record. The record fingerprint will be immutably stored on the blockchain."
+    },
+    "messages": {
+      "patient_identity_missing": "Patient identity missing from appointment context",
+      "load_context_error": "Could not load consultation context.",
+      "blockchain_connection_unavailable": "Blockchain connection unavailable. Please ensure your wallet is connected and the Hardhat node is running.",
+      "smart_contract_unavailable": "Smart contract not available. Please check that contracts are deployed and refresh the page.",
+      "doctor_key_missing": "Doctor Public Key not found. Please re-login to sync your encryption key.",
+      "patient_key_missing": "This patient has no registered encryption key. They must activate their account first.",
+      "success_minted": "Success! Medical record encrypted, uploaded to IPFS, and minted on-chain.",
+      "secure_save_error": "Error saving record"
+    },
+    "defaults": {
+      "specialist": "Specialist",
+      "medical_specialist": "Medical Specialist",
+      "clinic_id": "MediChain_Clinic"
+    },
+    "common": {
+      "doctor_prefix": "Dr. {{name}}",
+      "not_available": "N/A"
+    }
+  },
+  "medical_records": {
+    "title": {
+      "my_records": "My Medical Records",
+      "patient_records": "Medical Records"
+    },
+    "doctor_name_label": "Doctor Name",
+    "date_label": "Date",
+    "encrypted": "Encrypted",
+    "decrypt_button": "Decrypt & View",
+    "decrypting": "Decrypting...",
+    "alerts": {
+      "decryption_success": "Decryption Success!",
+      "decryption_failed": "Decryption Failed",
+      "allow_popups": "Please allow popups to view the decrypted record."
+    },
+    "common": {
+      "unknown_error": "Unknown error"
+    }
+  },
+  "home": {
+    "hero": {
+      "badge": "Decentralized Healthcare",
+      "title_line1": "Your Health,",
+      "title_line2": "Your Control.",
+      "description": "Secure your medical data with blockchain-powered privacy, transparency, and patient-first access control."
+    },
+    "buttons": {
+      "connect_wallet": "Connect Wallet",
+      "get_started": "Get Started",
+      "login_doctor": "Login as Doctor",
+      "login_patient": "Login as Patient",
+      "go_to_dashboard": "Go to Dashboard",
+      "logging_in": "Logging In...",
+      "connecting": "Connecting..."
+    },
+    "role_selection": {
+      "title": "Role Selection"
+    },
+    "wallet_connected": "Wallet Connected",
+    "fetching_profile": "Fetching Profile...",
+    "features": {
+      "security": {
+        "title": "Immutable Security",
+        "description": "Records are stored using IPFS and anchored on the Ethereum blockchain, making them tamper-proof and permanent."
+      },
+      "privacy": {
+        "title": "Granular Privacy",
+        "description": "You decide exactly who can view your data. Grant or revoke access to doctors and hospitals in real-time."
+      },
+      "global_access": {
+        "title": "Global Access",
+        "description": "Access your medical history from anywhere in the world. No more carrying physical files or waiting for transfers."
+      }
+    },
+    "stats": {
+      "uptime": "Uptime",
+      "data_breaches": "Data Breaches",
+      "availability": "Availability",
+      "powered": "Powered"
+    },
+    "cta": {
+      "title": "Ready to take control?",
+      "description": "Join thousands of patients and healthcare providers already using MediChain.",
+      "ipfs_storage": "IPFS Storage",
+      "evm_compatible": "EVM Compatible"
+    },
+    "unregistered": {
+      "title": "Unregistered Account (Role 0)",
+      "description": "Your Gmail login has generated the wallet below. Because it's not registered on the blockchain, you were redirected to the public IoT demo.",
+      "solution": "Solution: Use this address in your add-hospital-admin.cjs script or deploy-and-setup.cjs to assign correct permissions."
+    }
+  },
+  "patients_page": {
+    "title": "My Patients",
+    "subtitle": "View records and request appointments for your patients",
+    "search_placeholder": "Search by name or wallet address...",
+    "details": {
+      "medical_details": "Medical Details",
+      "last_visit": "Last Visit",
+      "condition": "Condition",
+      "age_gender": "Age/Gender",
+      "has_allergies": "Has Allergies"
+    },
+    "actions": {
+      "view_medical_record": "View Medical Record",
+      "start_consultation": "Start Consultation"
+    },
+    "empty": {
+      "no_patients_found": "No patients found",
+      "assigned_patients_hint": "Assigned patients will appear here"
+    },
+    "common": {
+      "unknown": "Unknown",
+      "not_available": "N/A"
+    }
+  },
+  "shared_ui": {
+    "common": {
+      "unknown_error": "Unknown error",
+      "to_be_determined": "TBD"
+    },
+    "emergency_access": {
+      "title": "Emergency Access",
+      "warning": "This action will be permanently recorded on the blockchain. Only use for life-threatening situations.",
+      "reason_label": "Reason for Emergency Access",
+      "reason_placeholder": "Describe the medical emergency and why immediate access is required...",
+      "reason_required": "Please provide a reason for the emergency override.",
+      "confirm": "Confirm",
+      "cancel": "Cancel",
+      "close": "Close",
+      "loading": "Broadcasting to Blockchain...",
+      "granted": "Emergency Access Granted. Action recorded on blockchain.",
+      "failed": "Emergency access failed",
+      "notice": "Notice: Misuse of this feature will lead to immediate loss of medical license and potential legal action. All overrides are audited by the High Health Authority."
+    },
+    "loading": {
+      "encrypted_vault": "Loading Encrypted Vault...",
+      "signing": "Signing...",
+      "broadcasting": "Broadcasting to Blockchain...",
+      "confirming": "Confirming...",
+      "pending_requests": "Loading pending requests..."
+    },
+    "modals": {
+      "actions": {
+        "confirm": "Confirm",
+        "cancel": "Cancel",
+        "close": "Close",
+        "grant_access": "Grant Access"
+      },
+      "emergency": {
+        "title": "Emergency Access",
+        "warning": "This action will be permanently recorded on the blockchain. Only use for life-threatening situations.",
+        "reason_label": "Reason for Emergency Access",
+        "reason_placeholder": "Describe the medical emergency and why immediate access is required...",
+        "reason_required": "Please provide a reason for the emergency override.",
+        "granted": "Emergency Access Granted. Action recorded on blockchain.",
+        "failed": "Emergency access failed",
+        "notice": "Notice: Misuse of this feature will lead to immediate loss of medical license and potential legal action. All overrides are audited by the High Health Authority."
+      },
+      "access": {
+        "title": "Grant Access",
+        "description": "Grant or revoke doctor access to your records (Gasless)",
+        "wallet_placeholder": "Doctor Wallet Address (0x...)",
+        "grant_success": "Access granted successfully!",
+        "grant_failed": "Grant access failed",
+        "revoke_success": "Access revoked successfully!",
+        "revoke_failed": "Revoke access failed",
+        "registration_requests": "Registration Requests",
+        "registration_subtitle": "Verify and assign roles to users who requested access.",
+        "pending_count": "{{count}} Pending",
+        "no_pending": "No pending requests",
+        "no_pending_hint": "New users who log in without an invitation will appear here for approval.",
+        "guest": "Guest",
+        "review_request": "Review Request",
+        "assign_role_department": "Assign a role and department to",
+        "medical_doctor": "Medical Doctor",
+        "support_staff": "Support Staff",
+        "full_name": "Full Name",
+        "enter_full_name": "Enter full name",
+        "specialization": "Specialization",
+        "specialization_example": "e.g. Cardiology",
+        "license_no": "License No.",
+        "required": "Required",
+        "department": "Department",
+        "departments": {
+          "administrative": "Administrative",
+          "radiology": "Radiology",
+          "nursing": "Nursing",
+          "emergency": "Emergency"
+        }
+      },
+      "schedule": {
+        "title": "Finalize Schedule",
+        "subtitle": "Lock in the consultation slot",
+        "patient": "Patient",
+        "request_type": "Request Type",
+        "follow_up_session": "Follow-up Session",
+        "select_datetime": "Select Consultation Date & Time",
+        "select_valid_datetime": "Please select a valid date and time.",
+        "date_in_past": "The selected date cannot be in the past."
+      }
+    }
+  }
+}

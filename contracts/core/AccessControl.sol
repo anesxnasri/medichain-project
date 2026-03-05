@@ -1,163 +1,117 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.19;
 
+import "@openzeppelin/contracts/access/AccessControl.sol";
 import "../utils/DataTypes.sol";
 
-contract AccessControl {
-    mapping(address => DataTypes.UserRole) public userRoles;
-    mapping(address => address) public hospitalAdmins;
+/**
+ * @title MediChainAccessControl
+ * @dev Role-based access control using OpenZeppelin's AccessControl.
+ * Defines roles for the MediChain platform: DEFAULT_ADMIN, HOSPITAL_ADMIN, DOCTOR, PATIENT.
+ */
+abstract contract MediChainAccessControl is AccessControl {
+    // --- Role Definitions ---
+    bytes32 public constant HOSPITAL_ADMIN_ROLE =
+        keccak256("HOSPITAL_ADMIN_ROLE");
+    bytes32 public constant DOCTOR_ROLE = keccak256("DOCTOR_ROLE");
+    bytes32 public constant PATIENT_ROLE = keccak256("PATIENT_ROLE");
+    bytes32 public constant ASSISTANT_ROLE = keccak256("ASSISTANT_ROLE");
+    bytes32 public constant IOT_DEVICE_ROLE = keccak256("IOT_DEVICE_ROLE");
 
-    // Super Admin transfer mechanism
-    address public pendingSuperAdmin;
-    uint256 public superAdminTransferInitiated;
+    // --- Doctor-Hospital Linking ---
+    // Maps a doctor's address to hospital admin's address (hospital ID)
+    mapping(address => address) public doctorToHospital;
 
-    // Role change history
-    struct RoleChange {
-        DataTypes.UserRole previousRole;
-        DataTypes.UserRole newRole;
-        uint256 timestamp;
-        address changedBy;
-    }
-    mapping(address => RoleChange[]) public roleHistory;
+    // --- User Status ---
+    mapping(address => bool) public isUserActive;
 
-    // Events
-    event RoleChanged(
-        address indexed user,
-        DataTypes.UserRole indexed previousRole,
-        DataTypes.UserRole indexed newRole,
-        address changedBy,
-        uint256 timestamp
-    );
+    // Custom Errors
+    error NotAuthorized(address account, bytes32 role);
+    error DoctorSuspended(address doctor);
+    error NotADoctor(address account);
 
-    event HospitalAdminAssigned(
-        address indexed user,
+    // --- Events ---
+    event DoctorLinkedToHospital(
+        address indexed doctor,
         address indexed hospitalAdmin,
         uint256 timestamp
     );
-
-    event SuperAdminTransferInitiated(
-        address indexed currentAdmin,
-        address indexed pendingAdmin,
+    event UserStatusChanged(
+        address indexed user,
+        bool isActive,
+        address indexed changedBy,
         uint256 timestamp
     );
 
-    event SuperAdminTransferCompleted(
-        address indexed previousAdmin,
-        address indexed newAdmin,
-        uint256 timestamp
-    );
+    // --- Modifiers ---
 
-    event SuperAdminTransferCancelled(
-        address indexed currentAdmin,
-        address indexed cancelledPendingAdmin,
-        uint256 timestamp
-    );
-
-    modifier onlyRole(DataTypes.UserRole role) {
-        require(userRoles[msg.sender] == role, "Unauthorized: Invalid role");
+    /**
+     * @dev Modifier to check if a doctor is active and not suspended.
+     */
+    modifier onlyActiveDoctor(address doctor) {
+        if (!hasRole(DOCTOR_ROLE, doctor)) revert NotADoctor(doctor);
+        if (!isUserActive[doctor]) revert DoctorSuspended(doctor);
         _;
     }
 
-    modifier onlyAdmin() {
-        require(
-            userRoles[msg.sender] == DataTypes.UserRole.SUPER_ADMIN ||
-                userRoles[msg.sender] == DataTypes.UserRole.HOSPITAL_ADMIN,
-            "Unauthorized: Admin access required"
-        );
+    /**
+     * @dev Modifier to check if caller is a hospital admin and can manage the target user.
+     * Hospital admins can only manage users linked to their hospital.
+     */
+    modifier onlyManagingHospitalAdmin(address targetUser) {
+        address sender = _msgSender();
+        bool isDefaultAdmin = hasRole(DEFAULT_ADMIN_ROLE, sender);
+        bool isHospitalAdmin = hasRole(HOSPITAL_ADMIN_ROLE, sender);
+        
+        if (!(isDefaultAdmin || (isHospitalAdmin && doctorToHospital[targetUser] == sender))) {
+            revert NotAuthorized(sender, isHospitalAdmin ? HOSPITAL_ADMIN_ROLE : DEFAULT_ADMIN_ROLE);
+        }
         _;
     }
 
-    modifier onlySuperAdmin() {
-        require(
-            userRoles[msg.sender] == DataTypes.UserRole.SUPER_ADMIN,
-            "Unauthorized: Super Admin access required"
-        );
-        _;
+    // --- Internal Functions ---
+
+    /**
+     * @dev Links a doctor to a hospital. Only callable internally.
+     */
+    function _linkDoctorToHospital(
+        address doctor,
+        address hospitalAdmin
+    ) internal {
+        doctorToHospital[doctor] = hospitalAdmin;
+        emit DoctorLinkedToHospital(doctor, hospitalAdmin, block.timestamp);
     }
 
-    function _setRole(address user, DataTypes.UserRole role) internal {
-        DataTypes.UserRole previousRole = userRoles[user];
-        userRoles[user] = role;
-
-        // Record role change in history
-        roleHistory[user].push(
-            RoleChange({
-                previousRole: previousRole,
-                newRole: role,
-                timestamp: block.timestamp,
-                changedBy: msg.sender
-            })
-        );
-
-        emit RoleChanged(user, previousRole, role, msg.sender, block.timestamp);
+    /**
+     * @dev Sets user active status.
+     */
+    function _setUserActiveStatus(address user, bool active) internal {
+        isUserActive[user] = active;
+        emit UserStatusChanged(user, active, _msgSender(), block.timestamp);
     }
 
-    function _setHospitalAdmin(address user, address hospitalAdmin) internal {
-        hospitalAdmins[user] = hospitalAdmin;
-        emit HospitalAdminAssigned(user, hospitalAdmin, block.timestamp);
+    /**
+     * @dev Converts DataTypes.UserRole to bytes32 role identifier.
+     */
+    function _getRoleFromUserRole(
+        DataTypes.UserRole role
+    ) internal pure returns (bytes32) {
+        if (role == DataTypes.UserRole.SUPER_ADMIN) return DEFAULT_ADMIN_ROLE;
+        if (role == DataTypes.UserRole.HOSPITAL_ADMIN)
+            return HOSPITAL_ADMIN_ROLE;
+        if (role == DataTypes.UserRole.DOCTOR) return DOCTOR_ROLE;
+        if (role == DataTypes.UserRole.PATIENT) return PATIENT_ROLE;
+        if (role == DataTypes.UserRole.ASSISTANT) return ASSISTANT_ROLE;
+        if (role == DataTypes.UserRole.IOT_DEVICE) return IOT_DEVICE_ROLE;
+        return bytes32(0); // NONE
     }
 
-    // Super Admin transfer functions
-    function initiateSuperAdminTransfer(
-        address newSuperAdmin
-    ) external onlySuperAdmin {
-        require(newSuperAdmin != address(0), "Invalid address");
-        require(newSuperAdmin != msg.sender, "Cannot transfer to self");
-
-        pendingSuperAdmin = newSuperAdmin;
-        superAdminTransferInitiated = block.timestamp;
-
-        emit SuperAdminTransferInitiated(
-            msg.sender,
-            newSuperAdmin,
-            block.timestamp
-        );
-    }
-
-    function acceptSuperAdminTransfer() external {
-        require(msg.sender == pendingSuperAdmin, "Not the pending super admin");
-        require(pendingSuperAdmin != address(0), "No pending transfer");
-
-        address previousAdmin = _getSuperAdmin();
-
-        // Transfer role
-        userRoles[msg.sender] = DataTypes.UserRole.SUPER_ADMIN;
-        userRoles[previousAdmin] = DataTypes.UserRole.NONE;
-
-        emit SuperAdminTransferCompleted(
-            previousAdmin,
-            msg.sender,
-            block.timestamp
-        );
-
-        // Clear pending transfer
-        pendingSuperAdmin = address(0);
-        superAdminTransferInitiated = 0;
-    }
-
-    function cancelSuperAdminTransfer() external onlySuperAdmin {
-        require(pendingSuperAdmin != address(0), "No pending transfer");
-
-        address cancelled = pendingSuperAdmin;
-        pendingSuperAdmin = address(0);
-        superAdminTransferInitiated = 0;
-
-        emit SuperAdminTransferCancelled(
-            msg.sender,
-            cancelled,
-            block.timestamp
-        );
-    }
-
-    // View functions
-    function getRoleHistory(
-        address user
-    ) external view returns (RoleChange[] memory) {
-        return roleHistory[user];
-    }
-
-    function _getSuperAdmin() internal view virtual returns (address) {
-        // This will be overridden in UserRegistry
-        return address(0);
+    /**
+     * @dev Required override for AccessControl.
+     */
+    function supportsInterface(
+        bytes4 interfaceId
+    ) public view virtual override returns (bool) {
+        return super.supportsInterface(interfaceId);
     }
 }

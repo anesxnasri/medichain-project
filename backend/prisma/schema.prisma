@@ -1,0 +1,482 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ================= ENUMS =================
+
+enum UserRole {
+  SUPER_ADMIN
+  HOSPITAL_ADMIN
+  DOCTOR
+  ASSISTANT
+  PATIENT
+  IOT_DEVICE
+  GUEST
+}
+
+enum UserStatus {
+  PENDING_APPROVAL
+  INVITED
+  ACTIVE
+  INACTIVE
+}
+
+enum AppointmentStatus {
+  PENDING_REQUEST
+  SCHEDULED
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+}
+
+enum RequestStatus {
+  PENDING
+  BOOKED
+  REJECTED
+}
+
+enum TaskType {
+  BOOKING_REQUEST
+  CONFIRMATION_CALL
+}
+
+enum TaskStatus {
+  PENDING
+  DONE
+}
+
+enum RecordStatus {
+  PENDING_ON_CHAIN
+  ON_CHAIN
+  SYNC_FAILED
+}
+
+enum RelayerTransactionStatus {
+  QUEUED
+  SENT
+  PENDING
+  CONFIRMED
+  FAILED
+  DROPPED
+}
+
+// ================= MODELS =================
+
+model RelayerTransaction {
+  id          String                   @id @default(uuid())
+  fingerprint String                   @unique
+  from        String
+  to          String
+  data        String
+  value       String                   @default("0")
+  gasLimit    String?
+  nonce       Int?
+  status      RelayerTransactionStatus @default(QUEUED)
+  txHash      String?                  @unique
+  error       String?
+  instanceId  String? // Track which pod/instance processed it
+  createdAt   DateTime                 @default(now())
+  updatedAt   DateTime                 @updatedAt
+
+  syncTasks BlockchainSyncTask[]
+
+  @@map("relayer_transactions")
+}
+
+model RelayerNonce {
+  address   String   @id
+  nextNonce Int
+  updatedAt DateTime @updatedAt
+
+  @@map("relayer_nonces")
+}
+
+model Department {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique
+  createdAt DateTime @default(now())
+
+  users User[]
+
+  @@map("departments")
+}
+
+model User {
+  id            String     @id @default(uuid())
+  walletAddress String?    @unique
+  email         String?    @unique
+  name          String?
+  phone         String?
+  role          UserRole   @default(GUEST)
+  status        UserStatus @default(PENDING_APPROVAL)
+  isActive      Boolean    @default(true)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  departmentId Int?
+  hospitalId   String?
+  isClaimed    Boolean @default(false)
+
+  // Relations
+  hospitalAdmin    Hospital?   @relation("HospitalAdmin")
+  doctorProfile    Doctor?
+  assistantProfile Assistant?
+  department       Department? @relation(fields: [departmentId], references: [id])
+  hospital         Hospital?   @relation("HospitalEmployees", fields: [hospitalId], references: [id])
+
+  // Appointment Relations
+  patientAppointments Appointment[] @relation("PatientAppointments")
+
+  // New: Requests associated with this user as a PATIENT
+  patientAppointmentRequests AppointmentRequest[] @relation("PatientRequests")
+
+  // New: Link to primary hospital for Patients
+  primaryHospitalId String?
+  primaryHospital   Hospital? @relation("PatientPrimaryHospital", fields: [primaryHospitalId], references: [id])
+  publicKey         String? // Ethereum Public Key (needed for encryption)
+
+  patientProfile PatientProfile?
+  patientRecords RecordMetadata[] @relation("PatientRecords")
+  recordAccess   RecordAccess[]
+  relatedTasks   Task[]           @relation("PatientTasks")
+
+  onChainStatus SyncStatus @default(PENDING) // track blockchain registration status
+
+  @@map("users")
+}
+
+enum SyncStatus {
+  PENDING
+  PROCESSING
+  SYNCED
+  FAILED
+}
+
+model BlockchainSyncTask {
+  id         String     @id @default(uuid())
+  taskType   String // e.g., "USER_REGISTRATION", "RECORD_CREATION", "ROLE_UPDATE"
+  entityId   String // ID of the user, record, etc.
+  payload    Json?
+  status     SyncStatus @default(PENDING)
+  relayerTransactionId String?
+  chainTxHash          String?
+  error      String?
+  attempts   Int        @default(0)
+  instanceId String? // Track which pod/instance processed it
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  relayerTransaction RelayerTransaction? @relation(fields: [relayerTransactionId], references: [id])
+
+  @@index([status])
+  @@index([relayerTransactionId])
+  @@index([chainTxHash])
+  @@map("blockchain_sync_tasks")
+}
+
+model Hospital {
+  id          String   @id @default(uuid())
+  name        String
+  location    String
+  wilaya      String?
+  registryNo  String?
+  licenseId   String?
+  phone       String?
+  adminEmail  String?
+  adminWallet String?  @unique
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  // Relations
+  admin     User?    @relation("HospitalAdmin", fields: [adminWallet], references: [walletAddress])
+  doctors   Doctor[]
+  employees User[]   @relation("HospitalEmployees")
+  patients  User[]   @relation("PatientPrimaryHospital")
+
+  @@map("hospitals")
+}
+
+model HospitalInvite {
+  id                String   @id @default(uuid())
+  name              String
+  adminEmail        String   @unique
+  wilaya            String
+  registryNo        String
+  licenseId         String
+  phone             String
+  inviter           String // Super Admin wallet who sent the invite
+  token             String   @unique // For the claim link
+  isAccepted        Boolean  @default(false)
+  usedWalletAddress String? // Permanent binding once claimed
+  createdAt         DateTime @default(now())
+
+  @@map("hospital_invites")
+}
+
+model WalletChallenge {
+  id        String   @id @default(uuid())
+  address   String
+  nonce     String
+  expiresAt DateTime
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([address, nonce])
+  @@map("wallet_challenges")
+}
+
+model Doctor {
+  id              String           @id @default(uuid())
+  name            String
+  specialization  String
+  licenseNumber   String?
+  userId          String?          @unique
+  hospitalId      String
+  isActive        Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  primaryPatients PatientProfile[] @relation("PrimaryDoctor")
+  // Relations
+  user            User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hospital        Hospital         @relation(fields: [hospitalId], references: [id])
+
+  // ✅ Many-to-Many with Assistants
+  assistantDoctors AssistantDoctor[]
+
+  records      RecordMetadata[]
+  appointments Appointment[]
+
+  // Appointment Requests
+  appointmentRequests AppointmentRequest[]
+
+  @@map("doctors")
+}
+
+model Assistant {
+  id            String   @id @default(uuid())
+  userId        String   @unique
+  hospitalId    String
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // ✅ Many-to-Many: Assistant manages multiple doctors
+  assistantDoctors AssistantDoctor[]
+  tasks            Task[]
+
+  appointments Appointment[] @relation("AssistantAppointments")
+
+  @@map("assistants")
+}
+
+model PatientProfile {
+  id     String @id @default(uuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // العلاقات الطبية الهامة
+  primaryDoctorId String?
+  primaryDoctor   Doctor? @relation("PrimaryDoctor", fields: [primaryDoctorId], references: [id])
+
+  // الملف الطبي
+  bloodType        String?
+  allergies        String? // يمكن تخزينها كـ JSON أو نص
+  emergencyContact String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("patient_profiles")
+}
+
+model Appointment {
+  id String @id @default(uuid())
+
+  patientId String?
+  patient   User?   @relation("PatientAppointments", fields: [patientId], references: [walletAddress])
+
+  doctorId String
+  doctor   Doctor @relation(fields: [doctorId], references: [id])
+
+  assistantId String?
+  assistant   Assistant? @relation("AssistantAppointments", fields: [assistantId], references: [id])
+
+  // New: Link back to the request if it exists
+  requestId String?             @unique
+  request   AppointmentRequest? @relation(fields: [requestId], references: [id])
+
+  status               AppointmentStatus @default(PENDING_REQUEST)
+  requestedDate        DateTime
+  scheduledDate        DateTime?
+  confirmationCallDone Boolean           @default(false)
+  notes                String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  tasks     Task[]
+
+  @@map("appointments")
+}
+
+// === NEW MODEL: For handling "Request Follow-up" from Doctor ===
+model AppointmentRequest {
+  id        String   @id @default(uuid())
+  createdAt DateTime @default(now())
+
+  // Actors
+  doctorId String
+  doctor   Doctor @relation(fields: [doctorId], references: [id])
+
+  patientId String
+  patient   User   @relation("PatientRequests", fields: [patientId], references: [id])
+
+  // Request Details
+  priority  String // 'ASAP', 'ROUTINE', 'URGENT'
+  timeframe String // 'NEXT_WEEK', 'TWO_WEEKS', 'MONTH'
+  notes     String?
+
+  // Workflow Status
+  status RequestStatus @default(PENDING)
+
+  // Link to the actual appointment once booked
+  appointment Appointment?
+
+  @@map("appointment_requests")
+}
+
+model RecordMetadata {
+  id             String  @id @default(uuid())
+  recordHash     String? @unique // Blockchain Transaction Hash
+  ipfsCid        String
+  encryptionHash String // Hash of the encrypted blob
+
+  // Metadata
+  doctorName     String
+  specialization String
+  visitDate      DateTime
+  diagnosis      String?
+  metadata       Json? // New extensible field
+
+  status           RecordStatus @default(PENDING_ON_CHAIN)
+  transactionError String?
+
+  // Relations
+  patientId String
+  patient   User   @relation("PatientRecords", fields: [patientId], references: [id])
+
+  doctorId String
+  doctor   Doctor @relation(fields: [doctorId], references: [id])
+
+  // New Relation: Access Graph
+  accessKeys RecordAccess[]
+
+  createdAt DateTime @default(now())
+
+  @@index([patientId])
+  @@index([doctorId])
+  @@map("records_metadata")
+}
+
+model RecordAccess {
+  id String @id @default(uuid())
+
+  recordId String
+  record   RecordMetadata @relation(fields: [recordId], references: [id], onDelete: Cascade)
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  encryptedKey String // The AES key encrypted with this User's Public Key
+
+  createdAt DateTime @default(now())
+
+  @@unique([recordId, userId]) // A user has only one key per record
+  @@map("record_access")
+}
+
+model PendingPatient {
+  idHash              String   @id @unique
+  encryptedPrivateKey String // Private key encrypted with activation code
+  fullName            String
+  createdAt           DateTime @default(now())
+
+  @@map("pending_patients")
+}
+
+model BlockchainConfig {
+  id                  String   @id @default("singleton")
+  lastProcessedBlock  Int      @default(0)
+  updatedAt           DateTime @updatedAt
+
+  @@map("blockchain_configs")
+}
+
+model AnomalyLog {
+  id                  String   @id @default(uuid())
+  patientId           String
+  deviceId            String
+  sensorType          String   @default("HEART_RATE")
+  value               Float
+  severity            String   @default("INFO") // INFO, WARNING, CRITICAL
+  hospitalId          String?
+  deviceTimestamp     DateTime
+  blockchainTimestamp DateTime @default(now())
+  transactionHash     String?
+  createdAt           DateTime @default(now())
+
+  @@index([patientId])
+  @@index([hospitalId])
+  @@map("anomaly_logs")
+}
+
+model RecordAuditLog {
+  id              String   @id @default(uuid())
+  recordId        String
+  actorWallet     String
+  action          String   // ACCESS, UPDATE, DELETE
+  reason          String?
+  transactionHash String?
+  occurredAt      DateTime @default(now())
+  createdAt       DateTime @default(now())
+
+  @@index([recordId])
+  @@index([actorWallet])
+  @@map("record_audit_logs")
+}
+
+model AssistantDoctor {
+  assistantId String
+  assistant   Assistant @relation(fields: [assistantId], references: [id])
+  doctorId    String
+  doctor      Doctor    @relation(fields: [doctorId], references: [id])
+  createdAt   DateTime  @default(now())
+
+  @@id([assistantId, doctorId])
+  @@map("assistant_doctors")
+}
+
+model Task {
+  id                  String     @id @default(uuid())
+  type                TaskType
+  status              TaskStatus @default(PENDING)
+  description         String?
+  relatedPatientId    String?
+  relatedPatient      User?      @relation("PatientTasks", fields: [relatedPatientId], references: [id])
+  assignedAssistantId String
+  assignedAssistant   Assistant  @relation(fields: [assignedAssistantId], references: [id])
+
+  appointmentId String?
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("tasks")
+}
