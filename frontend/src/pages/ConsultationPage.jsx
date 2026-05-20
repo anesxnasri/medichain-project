@@ -24,6 +24,10 @@ import {
 import { uploadSecureRecord } from '../utils/recordManager';
 import { ethers } from 'ethers';
 import { useTranslation } from 'react-i18next';
+import { toast } from 'react-toastify';
+
+import BlockchainLoader from '../components/ui/BlockchainLoader';
+import { useBlockchainOperation } from '../hooks/useBlockchainOperation';
 
 const ConsultationPage = () => {
     const { appointmentId } = useParams();
@@ -41,13 +45,14 @@ const ConsultationPage = () => {
         medicalRecords,
         provider,
         signer,
+        isBlockchainReady,
         ensureConnection,
         isLoading: web3Loading
     } = useWeb3();
 
     const {
         provider: authProvider,
-        isConnected,
+        isAuthenticated,
         isLoading: authLoading,
         address: userAddress
     } = useWeb3Auth();
@@ -62,6 +67,11 @@ const ConsultationPage = () => {
             </div>
         );
     }
+
+    const consultationOp = useBlockchainOperation({
+        steps: ["Preparing record...", "Submitting to blockchain...", "Waiting for confirmation...", "Saving to database..."],
+        operationLabel: "Creating Medical Record"
+    });
 
     // Form State
     const [formData, setFormData] = useState({
@@ -89,7 +99,9 @@ const ConsultationPage = () => {
         try {
             setRequestSubmitting(true);
             await api.post('/appointments/request', {
-                patientId: patient?.userId || patient?.id, // Handle varying patient object structure
+                // FIX 1: Always use patient.userId (User.id) — NEVER walletAddress
+                patientProfileId: patient?.userId || patient?.id,
+                patientId: patient?.userId || patient?.id, // fallback
                 suggestedDate: requestForm.suggestedDate || new Date().toISOString(),
                 notes: requestForm.notes,
                 priority: requestForm.priority,
@@ -126,17 +138,17 @@ const ConsultationPage = () => {
 
                 // 2. Extract Patient ID
                 // Handle different response structures safely
-                const patientId = aptResponse.data.patient?.id || aptResponse.data.patientId;
+                const patientProfileId = aptResponse.data.patientProfileId || aptResponse.data.patient?.id || aptResponse.data.patientId;
 
-                if (!patientId) {
+                if (!patientProfileId) {
                     console.error("[ConsultationPage] No patient ID found in appointment:", aptResponse.data);
                     throw new Error(t('consultation.messages.patient_identity_missing') || "Patient identity missing from appointment record");
                 }
 
                 // 3. Fetch Patient Profile
-                // We use the patientId (User ID) to get the profile
+                // We use the patientProfileId (User ID) to get the profile
                 try {
-                    const patientResponse = await api.get(`/doctors/patient/${patientId}`);
+                    const patientResponse = await api.get(`/doctors/patient/${patientProfileId}`);
 
                     if (!patientResponse?.data) {
                         throw new Error("Patient data is empty");
@@ -172,8 +184,8 @@ const ConsultationPage = () => {
     useEffect(() => {
         if (!appointment) return;
 
-        const patientId = appointment.patient?.id || appointment.patientId;
-        if (!patientId) return;
+        const patientProfileId = appointment.patientProfileId || appointment.patient?.id || appointment.patientId;
+        if (!patientProfileId) return;
 
         const pollPatient = async () => {
             // Efficiency: Only poll when window is focused
@@ -181,7 +193,7 @@ const ConsultationPage = () => {
 
             try {
                 // We use the patientId (User ID) to get the profile
-                const patientResponse = await api.get(`/doctors/patient/${patientId}`);
+                const patientResponse = await api.get(`/doctors/patient/${patientProfileId}`);
 
                 if (patientResponse?.data) {
                     const patientData = patientResponse.data;
@@ -213,6 +225,50 @@ const ConsultationPage = () => {
         e.preventDefault();
 
         console.log('Save Debug:', { patient, appointment });
+        let bootStage = 'CONSULTATION BOOT';
+        const getErrorStack = (err) => err?.stack || err?.cause?.stack || null;
+        const emitBootLog = (label, details = {}) => {
+            console.log(`[${label}]`, {
+                sessionId: appointmentId || null,
+                chainId: details.chainId ?? null,
+                contractAddress: details.contractAddress ?? null,
+                providerAvailable: details.providerAvailable ?? null,
+                signerAddress: details.signerAddress ?? null,
+                errorStack: details.errorStack ?? null,
+                ...details,
+            });
+        };
+        const emitBootFailure = (stage, err, details = {}) => {
+            console.error('[BOOT FAILURE]', {
+                sessionId: appointmentId || null,
+                chainId: details.chainId ?? null,
+                contractAddress: details.contractAddress ?? null,
+                providerAvailable: details.providerAvailable ?? null,
+                signerAddress: details.signerAddress ?? null,
+                stage,
+                errorMessage: err?.message || 'Unknown error',
+                errorStack: getErrorStack(err),
+                ...details,
+            });
+        };
+        const resolveSignerAddress = async (candidate) => {
+            try {
+                if (candidate?.getAddress) {
+                    return await candidate.getAddress();
+                }
+            } catch (error) {
+                // Keep diagnostics non-fatal.
+            }
+            return signer?.address || userAddress || null;
+        };
+
+        emitBootLog('CONSULTATION BOOT', {
+            providerAvailable: !!provider,
+            signerAddress: signer?.address || null,
+            contractAddress: import.meta.env.VITE_FORWARDER_ADDRESS || null,
+            walletConnected: !!userAddress,
+            web3Loading: !!web3Loading,
+        });
 
         // Soft Failure: Check if patient data actually exists in state
         if (!patient) {
@@ -232,8 +288,26 @@ const ConsultationPage = () => {
             return;
         }
 
+        if (!isBlockchainReady) {
+            toast.warn('Wallet still initializing...');
+            console.warn('[Consultation] Wallet readiness gate blocked save attempt.', {
+                providerAvailable: !!provider,
+                signerReady: !!signer,
+                chainId: null,
+                medicalRecordsReady: !!medicalRecords,
+            });
+            setIsSubmitting(false);
+            return;
+        }
+
         if (!userAddress) {
             console.warn("[Consultation] Wallet address missing during save attempt.");
+            bootStage = 'PROVIDER INIT';
+            emitBootFailure(bootStage, new Error('Wallet address missing during consultation bootstrap'), {
+                providerAvailable: !!provider,
+                signerAddress: signer?.address || null,
+                contractAddress: import.meta.env.VITE_FORWARDER_ADDRESS || null,
+            });
             setIsSubmitting(false);
             return;
         }
@@ -246,18 +320,58 @@ const ConsultationPage = () => {
         console.log("[Consultation] Initial state - medicalRecords:", !!medicalRecords, "signer:", !!signer);
 
         // Emergency Re-initialization for page refreshes
-        if (!activeContracts || !activeSigner) {
+        try {
+            if (!activeContracts || !activeSigner) {
             console.log("[Consultation] Blockchain context missing, attempting re-initialization...");
-            const connection = await ensureConnection();
-            if (connection && connection.medicalRecords && connection.signer) {
+            bootStage = 'PROVIDER INIT';
+            emitBootLog('PROVIDER INIT', {
+                providerAvailable: !!provider,
+                signerAddress: await resolveSignerAddress(activeSigner),
+                contractAddress: import.meta.env.VITE_FORWARDER_ADDRESS || null,
+                medicalRecordsReady: !!activeContracts,
+                signerReady: !!activeSigner,
+            });
+            const connection = await ensureConnection({ timeoutMs: 15000 });
+            if (connection && connection.provider && connection.medicalRecords && connection.signer && connection.chainId) {
                 activeContracts = connection.medicalRecords;
                 activeSigner = connection.signer;
                 console.log("[Consultation] Re-initialization successful. medicalRecords:", !!activeContracts);
+                bootStage = 'SIGNER READY';
+                emitBootLog('SIGNER READY', {
+                    providerAvailable: !!provider,
+                    signerAddress: await resolveSignerAddress(activeSigner),
+                    contractAddress: activeContracts?.target || null,
+                    chainId: connection.chainId,
+                });
             } else {
-                alert(t('consultation.messages.blockchain_connection_unavailable'));
+                emitBootFailure('PROVIDER INIT', new Error('ensureConnection() returned no signer or contract'), {
+                    providerAvailable: !!provider,
+                    signerAddress: signer?.address || null,
+                    contractAddress: import.meta.env.VITE_FORWARDER_ADDRESS || null,
+                    medicalRecordsReady: !!connection?.medicalRecords,
+                    signerReady: !!connection?.signer,
+                });
+                const timeoutMessage = 'Wallet initialization timeout';
+                setError(timeoutMessage);
+                alert(timeoutMessage);
                 setIsSubmitting(false);
                 return;
             }
+        }
+        } catch (connectionErr) {
+            if (connectionErr?.message === 'Wallet initialization timeout') {
+                emitBootFailure('PROVIDER INIT', connectionErr, {
+                    providerAvailable: !!provider,
+                    signerAddress: signer?.address || null,
+                    contractAddress: import.meta.env.VITE_FORWARDER_ADDRESS || null,
+                });
+                setError('Wallet initialization timeout');
+                alert('Wallet initialization timeout');
+                setIsSubmitting(false);
+                return;
+            }
+
+            throw connectionErr;
         }
 
         // Final assertion: contract must be valid before proceeding
@@ -273,61 +387,6 @@ const ConsultationPage = () => {
         }
 
         console.log("[Consultation] Contract verified. createMedicalRecord:", typeof activeContracts.createMedicalRecord);
-
-        // --- Resolve Doctor Public Key (with waitForKey for sync latency) ---
-        const waitForKey = async (key) => {
-            const start = Date.now();
-            while (Date.now() - start < 3000) {
-                const val = localStorage.getItem(key);
-                if (val) return val;
-                await new Promise(r => setTimeout(r, 100));
-            }
-            return null; // timed out
-        };
-
-        let doctorPubKey = await waitForKey('doctor_public_key');
-
-        // Fallback: try from context or backend
-        if (!doctorPubKey) {
-            doctorPubKey = userInfo?.publicKey;
-        }
-        if (!doctorPubKey && userInfo?.id) {
-            console.warn("[Consultation] Doctor publicKey missing from localStorage & context, fetching from backend...");
-            try {
-                const keyRes = await api.get(`/auth/users/${userInfo.id}/public-key`);
-                doctorPubKey = keyRes.data?.publicKey;
-            } catch (keyErr) {
-                console.error("[Consultation] Failed to fetch doctor public key:", keyErr);
-            }
-        }
-
-        if (!doctorPubKey) {
-            alert(t('consultation.messages.doctor_key_missing') || "Doctor encryption key not found. Please ensure your profile is complete.");
-            setSaving(false);
-            setIsSubmitting(false);
-            return;
-        }
-
-        // --- Resolve Patient Public Key ---
-        let patientPubKey = patient?.publicKey;
-        if (!patientPubKey && patient?.userId) {
-            console.warn("[Consultation] Patient publicKey missing, fetching from backend...");
-            try {
-                const keyRes = await api.get(`/auth/users/${patient.userId}/public-key`);
-                patientPubKey = keyRes.data?.publicKey;
-            } catch (keyErr) {
-                console.error("[Consultation] Failed to fetch patient public key:", keyErr);
-            }
-        }
-
-        if (!patientPubKey) {
-            alert(t('consultation.messages.patient_key_missing') || "Patient encryption key not found. Patient must activate their account.");
-            setSaving(false);
-            setIsSubmitting(false);
-            return;
-        }
-
-        console.log("[Consultation] Keys resolved - Doctor:", doctorPubKey ? "OK" : "MISSING", "| Patient:", patientPubKey ? "OK" : "MISSING");
 
         try {
             setSaving(true);
@@ -348,9 +407,8 @@ const ConsultationPage = () => {
             // 2. Encrypt & Upload to IPFS
             const uploadResult = await uploadSecureRecord({
                 data: clinicalData,
-                patientPublicKey: patientPubKey,
-                doctorPublicKey: doctorPubKey,
-                pinataJwt: import.meta.env.VITE_PINATA_JWT
+                pinataJwt: import.meta.env.VITE_PINATA_JWT,
+                targetPatientProfileId: patient?.userId
             });
 
             console.log("[Consultation] IPFS Upload Success:", uploadResult.ipfsCid);
@@ -371,15 +429,75 @@ const ConsultationPage = () => {
             const forwarderAddress = import.meta.env.VITE_FORWARDER_ADDRESS;
             if (!forwarderAddress) throw new Error("VITE_FORWARDER_ADDRESS not configured");
 
+            bootStage = 'ABI LOAD';
+            const ForwarderABI = (await import('../abis/MediChainForwarder.json')).default;
+            const MedicalRecordsABI = (await import('../abis/MedicalRecords.json')).default;
+
+            const readProvider = provider || new ethers.JsonRpcProvider('http://127.0.0.1:8545');
+            const network = await readProvider.getNetwork();
+            const chainId = Number(network.chainId);
+            const CONTRACT_ADDRESSES = (await import('../contract-addresses.json')).default;
+            const resolvedForwarder = forwarderAddress || CONTRACT_ADDRESSES.forwarder || null;
+            const resolvedMedicalRecords = CONTRACT_ADDRESSES.medicalRecords || null;
+            const forwarderCode = resolvedForwarder ? await readProvider.getCode(resolvedForwarder) : '0x';
+            const medicalRecordsCode = resolvedMedicalRecords ? await readProvider.getCode(resolvedMedicalRecords) : '0x';
+
+            emitBootLog('ABI LOAD', {
+                providerAvailable: !!readProvider,
+                signerAddress: await resolveSignerAddress(activeSigner),
+                chainId,
+                contractAddress: resolvedForwarder,
+                forwarderAbiEntries: ForwarderABI?.abi?.length ?? 0,
+                medicalRecordsAbiEntries: MedicalRecordsABI?.abi?.length ?? 0,
+                staleAbi: (ForwarderABI?.abi?.length ?? 0) === 0 || (MedicalRecordsABI?.abi?.length ?? 0) === 0,
+            });
+
+            emitBootLog('CHAIN VALIDATION', {
+                providerAvailable: !!readProvider,
+                signerAddress: await resolveSignerAddress(activeSigner),
+                chainId,
+                contractAddress: resolvedForwarder,
+                expectedHardhatChainId: 31337,
+                chainMatchesHardhat: chainId === 31337,
+                staleDeploymentJson: forwarderCode === '0x' || medicalRecordsCode === '0x',
+                contractCode: {
+                    forwarder: forwarderCode !== '0x',
+                    medicalRecords: medicalRecordsCode !== '0x',
+                },
+                resolvedAddresses: {
+                    forwarder: resolvedForwarder,
+                    medicalRecords: resolvedMedicalRecords,
+                },
+            });
+
+            emitBootLog('CONTRACT INIT', {
+                providerAvailable: !!readProvider,
+                signerAddress: await resolveSignerAddress(activeSigner),
+                chainId,
+                contractAddress: resolvedForwarder,
+                contractReady: forwarderCode !== '0x' && medicalRecordsCode !== '0x',
+            });
+
             // Get Nonce from Forwarder Contract
             // Use the static provider (Hardhat RPC) for on-chain reads, NOT the Web3Auth signer's provider
-            const ForwarderABI = (await import('../abis/MediChainForwarder.json')).default;
-            const readProvider = provider || new ethers.JsonRpcProvider('http://127.0.0.1:8545');
+            bootStage = 'NONCE FETCH';
             const forwarder = new ethers.Contract(forwarderAddress, ForwarderABI.abi, readProvider);
+            emitBootLog('NONCE FETCH', {
+                providerAvailable: !!readProvider,
+                signerAddress: userAddress || null,
+                chainId,
+                contractAddress: forwarderAddress,
+            });
             const nonce = await forwarder.nonces(userAddress);
+            emitBootLog('NONCE FETCH', {
+                providerAvailable: !!readProvider,
+                signerAddress: userAddress || null,
+                chainId,
+                contractAddress: forwarderAddress,
+                nonce: nonce?.toString?.() || String(nonce),
+            });
 
             // Encode Function Call
-            const MedicalRecordsABI = (await import('../abis/MedicalRecords.json')).default;
             const iface = new ethers.Interface(MedicalRecordsABI.abi);
             const data = iface.encodeFunctionData('createMedicalRecord', [
                 recordId,
@@ -389,9 +507,6 @@ const ConsultationPage = () => {
             ]);
 
             // Construct EIP-712 Request — use static provider for correct chain ID
-            const network = await readProvider.getNetwork();
-            const chainId = Number(network.chainId);
-
             const domain = {
                 name: 'MediChainForwarder',
                 version: '1',
@@ -410,8 +525,6 @@ const ConsultationPage = () => {
                     { name: 'data', type: 'bytes' },
                 ],
             };
-
-            const CONTRACT_ADDRESSES = (await import('../contract-addresses.json')).default;
             const request = {
                 from: ethers.getAddress(userAddress),
                 to: ethers.getAddress(CONTRACT_ADDRESSES.medicalRecords),
@@ -430,11 +543,40 @@ const ConsultationPage = () => {
 
             const signature = await signer.signTypedData(domain, types, request);
             console.log("[DEBUG] Signature:", signature);
+            bootStage = 'RELAYER READY';
+            emitBootLog('RELAYER READY', {
+                providerAvailable: !!readProvider,
+                signerAddress: await resolveSignerAddress(activeSigner),
+                chainId,
+                contractAddress: forwarderAddress,
+                nonce: nonce?.toString?.() || String(nonce),
+            });
 
             // 4. Save record to backend (Relayer executes on-chain)
             console.log("[Consultation] Sending data + signature to Hospital Relayer...");
+
+            // FIX 1: Always use patientProfileId (User.id) as canonical patient identifier
+            const canonicalPatientId = patient?.userId || patient?.id;
+
+            // FIX 3: Map keys from uploadSecureRecord to accessKeys for RecordAccess population
+            const accessKeys = uploadResult.keys
+                ?.filter(k => k.userId && k.userId !== 'SELF')
+                .map(k => ({
+                    userId: k.userId === canonicalPatientId ? canonicalPatientId : k.userId,
+                    encryptedKey: k.encryptedKey
+                })) || [];
+
+            // Ensure at least patient has access
+            if (canonicalPatientId && !accessKeys.find(k => k.userId === canonicalPatientId)) {
+                const patientKey = uploadResult.keys?.find(k => k.userId === 'SELF' || k.userId === canonicalPatientId);
+                if (patientKey) {
+                    accessKeys.push({ userId: canonicalPatientId, encryptedKey: patientKey.encryptedKey });
+                }
+            }
+
             const res = await api.post('/records', {
-                patientId: patient?.userId,
+                patientProfileId: canonicalPatientId, // FIX 1: canonical User.id
+                patientId: canonicalPatientId,         // fallback
                 ipfsCid: uploadResult.ipfsCid,
                 encryptionHash: encryptionHash,
                 recordId: recordId,
@@ -442,10 +584,7 @@ const ConsultationPage = () => {
                 signature: signature,
                 nonce: nonce.toString(),
                 deadline: request.deadline,
-                accessKeys: uploadResult.keys?.map(k => ({
-                    userId: k.userId === 'PATIENT' ? patient?.userId : userInfo?.id,
-                    encryptedKey: k.encryptedKey
-                })),
+                accessKeys: accessKeys,          // FIX 3: now populated from uploadSecureRecord
                 metadata: {
                     diagnosis: formData.diagnosis,
                     prescription: formData.prescription,
@@ -455,15 +594,34 @@ const ConsultationPage = () => {
                 }
             });
 
-            console.log("[Consultation] ✅ Record saved locally. Background sync triggered.");
+            // Check if blockchain sync started successfully
+            const syncResult = res?.data?.sync;
+            if (!syncResult || !syncResult.success) {
+                console.error("[Consultation] ❌ Blockchain sync failed to start:", syncResult);
+                const errorMsg = syncResult?.error || "Blockchain sync failed. Record saved locally but NOT synced to blockchain.";
+                setError(errorMsg);
+                toast.error(`⚠️ Sync Failed: ${errorMsg}`);
+                setSaving(false);
+                setIsSubmitting(false);
+                return;
+            }
 
-            // 5. Sync with Backend (Mark appointment complete)
+            console.log("[Consultation] ✅ Record saved & blockchain sync started. txId:", syncResult.txId);
+            toast.success(`✅ Record saved & syncing to blockchain (txId: ${syncResult.txId})`);
+
+            // Only mark appointment complete if sync started successfully
             await api.put(`/appointments/${appointmentId}/complete`);
+            console.log("[Consultation] ✅ Appointment marked complete.");
 
-            alert("Record saved locally. Syncing to blockchain...");
+            alert("Record saved and syncing to blockchain...");
             navigate('/doctor');
         } catch (err) {
             console.error("Failed to save and mint record:", err);
+            emitBootFailure(bootStage, err, {
+                providerAvailable: !!provider,
+                signerAddress: signer?.address || null,
+                contractAddress: import.meta.env.VITE_FORWARDER_ADDRESS || null,
+            });
             setError(err.message || t('consultation.messages.secure_save_error'));
         } finally {
             setSaving(false);
@@ -524,18 +682,18 @@ const ConsultationPage = () => {
                         <button
                             form="consultation-form"
                             type="submit"
-                            disabled={isSubmitting || !!error || !patient}
-                            className="btn-primary flex items-center gap-2 py-2.5 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900 dark:shadow-indigo-900/40"
+                            disabled={consultationOp.isLoading || !!error || !patient}
+                            className="bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-2.5 px-5 rounded-lg flex items-center justify-center gap-2"
                         >
-                            {isSubmitting ? (
+                            {consultationOp.isLoading ? (
                                 <>
                                     <Loader2 className="w-5 h-5 animate-spin" />
-                                    {t('consultation.actions.minting_blockchain') || 'Minting on Blockchain...'}
+                                    Minting on Blockchain...
                                 </>
                             ) : (
                                 <>
                                     <Save size={18} />
-                                    {t('consultation.actions.save_and_mint')}
+                                    Save & Mint Session
                                 </>
                             )}
                         </button>
@@ -544,6 +702,7 @@ const ConsultationPage = () => {
             </div>
 
             <div className="max-w-7xl mx-auto px-6 mt-8">
+                <BlockchainLoader {...consultationOp} isVisible={consultationOp.isLoading} />
                 {error ? (
                     <div className="card-premium border-red-100 text-center py-12">
                         <div className="bg-red-50 w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6">
@@ -625,7 +784,7 @@ const ConsultationPage = () => {
                                         {t('consultation.history.title')}
                                     </h3>
                                     <button
-                                        onClick={() => navigate(`/doctor/records?patientId=${patient?.userId}`)}
+                                        onClick={() => navigate(`/doctor/records?patientProfileId=${patient?.userId}`)}
                                         className="text-[10px] font-black text-indigo-600 uppercase tracking-tighter hover:underline"
                                     >
                                         {t('consultation.history.view_full_history')}

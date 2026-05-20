@@ -1,40 +1,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { Calendar, Clock, CheckCircle, AlertCircle, User as UserIcon, MapPin } from 'lucide-react';
-
-// Dummy Data
-const MOCK_APPOINTMENTS = [
-    {
-        id: 1,
-        doctor: "Dr. Sarah Johnson",
-        specialty: "Cardiology",
-        date: "2024-03-15",
-        time: "10:00 AM",
-        reason: "Regular Checkup",
-        status: "SCHEDULED",
-        location: "Rm 304, West Wing"
-    },
-    {
-        id: 2,
-        doctor: "Dr. Emily Chen",
-        specialty: "General Medicine",
-        date: "2024-02-10",
-        time: "02:30 PM",
-        reason: "Flu Symptoms",
-        status: "COMPLETED",
-         location: "Rm 102, East Wing"
-    },
-    {
-        id: 3,
-        doctor: "Dr. Michael Ross",
-        specialty: "Dermatology",
-        date: "2024-01-20",
-        time: "11:15 AM",
-        reason: "Skin Rash",
-        status: "COMPLETED",
-         location: "Rm 205, North Wing"
-    }
-];
+import { MOCK_APPOINTMENTS } from '../../utils/mockPatientData';
 
 const PatientAppointments = () => {
     const { t } = useTranslation();

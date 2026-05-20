@@ -4,13 +4,35 @@ import { useTranslation } from 'react-i18next';
 import Sidebar from './Sidebar';
 import { useWeb3 } from '../../contexts/Web3Context';
 import { truncateAddress } from '../../utils/constants';
-import { User, Bell } from 'lucide-react';
+import { User, Bell, Activity } from 'lucide-react';
 import ThemeToggle from '../ThemeToggle';
 import LanguageSwitcher from '../LanguageSwitcher';
 
+/* --------------------------------------------------------------------------
+   Inline loading screen — renders while Web3 context is still bootstrapping.
+   Keeps the shell stable so no child tree can crash during HMR or cold-boot.
+-------------------------------------------------------------------------- */
+const Web3LoadingScreen = () => (
+  <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center">
+    <div className="flex flex-col items-center gap-4 text-slate-400">
+      <Activity size={40} className="animate-spin text-indigo-500" />
+      <p className="text-sm font-semibold tracking-widest uppercase">Connecting to MediChain…</p>
+    </div>
+  </div>
+);
+
 const MainLayout = () => {
   const { i18n } = useTranslation();
-  const { account, userInfo } = useWeb3();
+
+  // Safe destructure — useWeb3 NEVER returns undefined (fallback object guaranteed).
+  const { account, userInfo, isReady, isInitializing } = useWeb3();
+
+  // While the auth state machine hasn't finished, render nothing interactive.
+  // This prevents child components (Sidebar, Outlet routes) from mounting
+  // before context values are valid — eliminating the HMR crash cascade.
+  if (isInitializing || !isReady) {
+    return <Web3LoadingScreen />;
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex" dir={i18n.dir()}>

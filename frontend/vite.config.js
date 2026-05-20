@@ -1,53 +1,41 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
-import { nodePolyfills } from 'vite-plugin-node-polyfills'
+import { nodePolyfills } from 'vite-plugin-node-polyfill'
+
+const coopHeaders = {
+  'Cross-Origin-Opener-Policy': 'unsafe-none',
+  'Cross-Origin-Embedder-Policy': 'unsafe-none',
+}
 
 export default defineConfig({
   plugins: [
     react(),
     nodePolyfills({
-      // Polyfill all Node.js globals and modules needed by Web3Auth / eth-crypto
-      include: ['buffer', 'process', 'util', 'stream', 'events', 'crypto', 'path', 'os', 'url', 'assert', 'http', 'https', 'zlib'],
+      include: ['buffer', 'stream', 'util', 'events'],
       globals: {
         Buffer: true,
         global: true,
-        process: true,
+        process: false,
       },
       protocolImports: true,
     }),
   ],
   server: {
-    headers: {
-      "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
-      "Cross-Origin-Embedder-Policy": "credentialless",
+    headers: coopHeaders,
+    proxy: {
+      '/rpc-proxy': {
+        target: 'http://127.0.0.1:3000',
+        changeOrigin: true,
+        secure: false,
+      },
     },
   },
-  resolve: {
-    alias: {
-      // Force libraries to use browser-compatible versions
-      process: "process/browser",
-      stream: "stream-browserify",
-      zlib: "browserify-zlib",
-      util: "util",
-      buffer: "buffer",
-    },
-  },
-  define: {
-    // Polyfill global variables at BUILD TIME
-    'global': 'globalThis',
+  preview: {
+    headers: coopHeaders,
   },
   build: {
     commonjsOptions: {
-      transformMixedEsModules: true, // Critical for Web3Auth
+      transformMixedEsModules: true,
     },
-  },
-  optimizeDeps: {
-    esbuildOptions: {
-      // Ensure Node.js globals are defined during dependency pre-bundling
-      define: {
-        global: 'globalThis',
-      },
-    },
-    include: ['buffer', 'process'],
   },
 })

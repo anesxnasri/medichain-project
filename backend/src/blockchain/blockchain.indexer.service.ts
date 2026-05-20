@@ -83,7 +83,8 @@ export class BlockchainIndexerService implements OnModuleInit {
         await this.processBlocks(blockNumber);
       });
     } catch (error) {
-      this.logger.error(`Failed to initialize indexer: ${error.message}`);
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Failed to initialize indexer: ${message}`);
     }
   }
 
@@ -121,7 +122,8 @@ export class BlockchainIndexerService implements OnModuleInit {
         fromBlock = currentChunkToBlock + 1;
       }
     } catch (error) {
-      this.logger.error(`❌ Error during block processing: ${error.message}`);
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`❌ Error during block processing: ${message}`);
     } finally {
       this.isIndexing = false;
     }
@@ -239,14 +241,15 @@ export class BlockchainIndexerService implements OnModuleInit {
         });
       }
     } catch (error) {
+      const err = error as { code?: string; message?: string };
       // Handle duplicate key errors gracefully (idempotent on re-index)
-      if (error.code === 'P2002') {
+      if (err.code === 'P2002') {
         this.logger.warn(
           `⚠️ Duplicate constraint during hospital indexing for "${name}" (admin: ${adminAddress}). Skipping — likely duplicate event.`,
         );
       } else {
         this.logger.error(
-          `❌ Error handling HospitalRegistered: ${error.message}`,
+          `❌ Error handling HospitalRegistered: ${err.message ?? String(error)}`,
         );
       }
     }
@@ -283,12 +286,14 @@ export class BlockchainIndexerService implements OnModuleInit {
       }
 
       const finalRole = roleName || UserRole.GUEST;
+      const normalizedUserAddress = userAddress.toLowerCase();
+      const normalizedHospitalAdmin = hospitalAdmin.toLowerCase();
 
       const user = await this.prisma.user.upsert({
-        where: { walletAddress: userAddress },
+        where: { walletAddress: normalizedUserAddress },
         update: { role: finalRole, status: UserStatus.ACTIVE },
         create: {
-          walletAddress: userAddress,
+          walletAddress: normalizedUserAddress,
           role: finalRole,
           status: UserStatus.ACTIVE,
         },
@@ -296,7 +301,7 @@ export class BlockchainIndexerService implements OnModuleInit {
 
       if (roleName === UserRole.DOCTOR) {
         const hospital = await this.prisma.hospital.findUnique({
-          where: { adminWallet: hospitalAdmin },
+          where: { adminWallet: normalizedHospitalAdmin },
         });
 
         if (hospital) {
@@ -313,7 +318,8 @@ export class BlockchainIndexerService implements OnModuleInit {
         }
       }
     } catch (error) {
-      this.logger.error(`Error handling UserRegistered: ${error.message}`);
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Error handling UserRegistered: ${message}`);
     }
   }
 
@@ -330,8 +336,10 @@ export class BlockchainIndexerService implements OnModuleInit {
         toBlock,
       );
     } catch (queryError) {
+      const message =
+        queryError instanceof Error ? queryError.message : String(queryError);
       this.logger.error(
-        `❌ Failed to query RecordCreated events: ${queryError.message}`,
+        `❌ Failed to query RecordCreated events: ${message}`,
       );
       return;
     }
@@ -345,28 +353,29 @@ export class BlockchainIndexerService implements OnModuleInit {
 
       const [
         recordId,
-        patientIdHash,
-        addedBy,
-        ipfsCid,
-        encryptionHash,
-        timestamp,
-      ] = log.args;
+        patientProfileIdHash,
+          patientWallet,
+          addedBy,
+          ipfsCid,
+          encryptionHash,
+          timestamp,
+        ] = log.args;
 
-      try {
-        const encHashStr =
-          typeof encryptionHash === 'string'
-            ? encryptionHash
-            : encryptionHash.toString();
-        const recordIdStr =
-          typeof recordId === 'string' ? recordId : recordId.toString();
+        try {
+          const encHashStr =
+            typeof encryptionHash === 'string'
+              ? encryptionHash
+              : encryptionHash.toString();
+          const recordIdStr =
+            typeof recordId === 'string' ? recordId : recordId.toString();
 
-        const doctor = await this.prisma.doctor.findFirst({
-          where: {
-            OR: [
-              { user: { walletAddress: addedBy } },
-            ],
-          },
-        });
+          const doctor = await this.prisma.doctor.findFirst({
+            where: {
+              OR: [
+                { user: { walletAddress: addedBy.toLowerCase() } },
+              ],
+            },
+          });
 
         let existingRecord = await this.prisma.recordMetadata.findFirst({
           where: { ipfsCid: ipfsCid },
@@ -382,21 +391,32 @@ export class BlockchainIndexerService implements OnModuleInit {
         if (existingRecord) {
           await this.prisma.recordMetadata.update({
             where: { id: existingRecord.id },
-            data: { recordHash: recordIdStr },
+            data: { recordHash: log.transactionHash },
           });
           this.logger.log(
             `✅ Linked Blockchain Record ${recordIdStr} to DB entry ${existingRecord.id}`,
           );
         } else if (doctor) {
           const patientUser = await this.prisma.user.findFirst({
-            where: { walletAddress: patientIdHash },
+            where: { walletAddress: patientWallet.toLowerCase() },
           });
 
           if (patientUser) {
             try {
+              const patientProfile = await this.prisma.patientProfile.findUnique({
+                where: { userId: patientUser.id },
+              });
+
+              if (!patientProfile) {
+                this.logger.warn(
+                  `Skipping fallback record creation for ${recordIdStr}: patient profile not found for user ${patientUser.id}`,
+                );
+                return;
+              }
+
               await this.prisma.recordMetadata.create({
                 data: {
-                  recordHash: recordIdStr,
+                  recordHash: log.transactionHash,
                   ipfsCid: ipfsCid,
                   encryptionHash: encHashStr,
                   doctorName: doctor.name || 'Unknown',
@@ -404,22 +424,25 @@ export class BlockchainIndexerService implements OnModuleInit {
                   visitDate: new Date(Number(timestamp) * 1000),
                   diagnosis: 'Imported from Blockchain',
                   doctor: { connect: { id: doctor.id } },
-                  patient: { connect: { id: patientUser.id } },
+                  patientProfile: { connect: { id: patientProfile.id } },
                 },
               });
               this.logger.log(
                 `🆕 Created fallback RecordMetadata for on-chain record ${recordIdStr}`,
               );
             } catch (createError) {
+              const message =
+                createError instanceof Error ? createError.message : String(createError);
               this.logger.error(
-                `❌ Failed to create fallback record: ${createError.message}`,
+                `❌ Failed to create fallback record: ${message}`,
               );
             }
           }
         }
       } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
         this.logger.error(
-          `❌ Error handling RecordCreated event: ${error.message}`,
+          `❌ Error handling RecordCreated event: ${message}`,
         );
       }
     }

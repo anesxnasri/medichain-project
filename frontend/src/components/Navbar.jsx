@@ -1,14 +1,12 @@
-import { useWeb3Auth } from '../contexts/Web3AuthContext';
 import { useWeb3 } from '../contexts/Web3Context';
 import { truncateAddress } from '../utils/constants';
-import { LogOut, Wallet, Activity, User, Loader2, KeyRound } from 'lucide-react';
+import { LogOut, Activity, User } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import LanguageSwitcher from './LanguageSwitcher';
 import ThemeToggle from './ThemeToggle';
 
 const Navbar = () => {
     const { account, userRole, userInfo, disconnectWallet, isLoggingIn } = useWeb3();
-    const { getPrivateKey } = useWeb3Auth();
     const { t } = useTranslation();
 
     const roleLabelMap = {
@@ -63,9 +61,9 @@ const Navbar = () => {
                                         {truncateAddress(account)}
                                     </span>
                                     <button
-                                        onClick={() => {
+                                        onClick={async () => {
                                             console.log("[UI-Checkpoint] Logout Button Clicked");
-                                            disconnectWallet();
+                                            await disconnectWallet();
                                             window.location.href = '/';
                                         }}
                                         className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 dark:text-slate-500 dark:hover:text-red-400 dark:hover:bg-slate-800 rounded-lg transition-all"
@@ -74,38 +72,10 @@ const Navbar = () => {
                                         <LogOut size={18} />
                                     </button>
                                 </div>
-                                <button
-                                    onClick={async () => {
-                                        console.log("Export Key Clicked");
-                                        try {
-                                            const key = await getPrivateKey();
-                                            console.log("Retrieved Key:", key ? "YES" : "NO");
-                                            
-                                            if (key) {
-                                                try {
-                                                    await navigator.clipboard.writeText(key);
-                                                    alert("Private Key copied to clipboard!\n\n" + key);
-                                                } catch (clipboardErr) {
-                                                    console.error("Clipboard error:", clipboardErr);
-                                                    prompt("Copy your private key manually:", key);
-                                                }
-                                            } else {
-                                                alert("Could not retrieve private key.\n\nNote: This only works with Email/Social logins. External wallets (MetaMask) do not share keys.");
-                                            }
-                                        } catch (e) {
-                                            console.error("Export Error:", e);
-                                            alert("Error getting private key: " + e.message);
-                                        }
-                                    }}
-                                    className="flex items-center gap-2 bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-lg transition-all text-xs"
-                                    title="Export Private Key"
-                                >
-                                    <KeyRound size={14} />
-                                    <span>Export Key</span>
-                                </button>
+
                             </>
                         ) : (
-                           null // Connect button removed per requirement to only have "Get Started" on landing page
+                            null // Connect button removed per requirement to only have "Get Started" on landing page
                         )}
                     </div>
                 </div>

@@ -18,7 +18,12 @@ export class AccessKeyDto {
 
 export class CreateRecordDto {
   @IsUUID()
-  patientId: string;
+  patientProfileId: string;
+
+  /** Legacy fallback — kept for backward compatibility only. Do NOT use in new logic. */
+  @IsOptional()
+  @IsString()
+  patientId?: string;
 
   @IsString()
   ipfsCid: string;
@@ -39,6 +44,15 @@ export class CreateRecordDto {
   @IsString()
   recordId?: string;
 
+  @IsOptional()
+  @IsString()
+  patientProfileIdHash?: string;
+
+  /**
+   * Legacy frontend compatibility field.
+   * ValidationPipe whitelist strips unknown fields, so we keep this declared
+   * and normalize in the service layer.
+   */
   @IsOptional()
   @IsString()
   patientIdHash?: string;

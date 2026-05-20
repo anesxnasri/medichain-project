@@ -1,6 +1,5 @@
 {
   "welcome": "Welcome",
-  "dashboard": "Dashboard",
   "patients": "Patients",
   "records": "Medical Records",
   "appointments": {
@@ -75,6 +74,8 @@
     "my_appointments": "My Appointments",
     "tasks": "Tasks",
     "booking": "Booking",
+    "opservation": "Observation",
+    "rooms": "Rooms & Devices",
     "logout": "Logout"
   },
   "navbar": {

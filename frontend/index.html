@@ -5,28 +5,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-  <!-- THE ULTIMATE POLYFILL BLOCK -->
-  <script>
-    // 1. Force Global
-    window.global = window;
-
-    // 2. Force Process (The root cause)
-    window.process = {
-      env: { DEBUG: undefined },
-      version: '',
-      nextTick: function (callback) { setTimeout(callback, 0); },
-      browser: true
-    };
+  <script type="module">
+    import { Buffer } from 'buffer'
+    import process from 'process'
+    window.Buffer = Buffer
+    window.process = process
+    // Guarantee nextTick exists globally for Web3Auth/stream-browserify
+    window.process.nextTick = window.process.nextTick || (cb => Promise.resolve().then(cb));
   </script>
-
-  <!-- 3. Load Buffer from CDN -->
-  <script src="https://bundle.run/buffer@6.0.3"></script>
-  <script>
-    if (typeof window.buffer !== 'undefined') {
-      window.Buffer = window.buffer.Buffer;
-    }
-  </script>
-  <!-- END POLYFILL BLOCK -->
 
   <title>MediChain</title>
 </head>

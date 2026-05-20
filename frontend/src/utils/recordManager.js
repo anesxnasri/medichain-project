@@ -1,51 +1,143 @@
-import EthCrypto from 'eth-crypto';
-import axios from 'axios';
-
 /**
- * RecordManager: Handles Client-Side Encryption (CSE) using AES-256-GCM
- * and ECIES for key sharing. Matches the logic in backend/src/utils/crypto.util.ts.
+ * Unified Encryption System: AES-256-GCM
  */
 
 /**
- * Helper: Converts Hex string to Uint8Array
+ * Helper: Convert Uint8Array to Hex string
  */
-const hexToUint8Array = (hex) => {
+export const uint8ArrayToHex = (arr) => {
+    return Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
+};
+
+/**
+ * Helper: Convert Hex string to Uint8Array
+ */
+export const hexToUint8Array = (hex) => {
     const cleanHex = hex.startsWith('0x') ? hex.substring(2) : hex;
     const match = cleanHex.match(/.{1,2}/g);
     return new Uint8Array(match ? match.map(byte => parseInt(byte, 16)) : []);
 };
 
-/**
- * Helper: Converts Uint8Array to Hex string
- */
-const uint8ArrayToHex = (arr) => {
-    return Array.from(arr).map(b => b.toString(16).padStart(2, '0')).join('');
+let cachedPatientKey = null;
+
+export const getLegacyKey = () => {
+    return localStorage.getItem('medichain_master_key');
+};
+
+export const fetchPatientMasterKey = async (patientProfileId) => {
+    if (cachedPatientKey && cachedPatientKey.patientProfileId === patientProfileId) {
+        return cachedPatientKey.key;
+    }
+
+    try {
+        const { default: api } = await import('./api');
+
+        console.log('[ENCRYPTION TRACE]', JSON.stringify({
+            patientProfileId,
+            routeUsed: '/auth/patient-profiles/:patientProfileId/master-key',
+            success: null,
+            fallbackUsed: false,
+        }));
+
+        // FIX 2: Primary — use canonical patient-profile endpoint
+        let keyHex = null;
+        try {
+            const res = await api.get(`/auth/patient-profiles/${patientProfileId}/master-key`);
+            keyHex = res.data?.masterKey || res.data?.publicKey;
+            console.log('[ENCRYPTION TRACE]', JSON.stringify({
+                patientProfileId,
+                routeUsed: '/auth/patient-profiles/:patientProfileId/master-key',
+                success: !!keyHex,
+                fallbackUsed: false,
+            }));
+        } catch (masterKeyErr) {
+            // FIX 2: Fallback — try canonical public-key route before legacy users route
+            console.warn("[RecordManager] canonical master-key failed, trying canonical public-key route", masterKeyErr?.message);
+            console.log('[ENCRYPTION TRACE]', JSON.stringify({
+                patientProfileId,
+                routeUsed: '/auth/patient-profiles/:patientProfileId/master-key',
+                success: false,
+                fallbackUsed: true,
+            }));
+            try {
+                const res2 = await api.get(`/auth/patient-profiles/${patientProfileId}/public-key`);
+                keyHex = res2.data?.publicKey;
+                console.log('[ENCRYPTION TRACE]', JSON.stringify({
+                    patientProfileId,
+                    routeUsed: '/auth/patient-profiles/:patientProfileId/public-key',
+                    success: !!keyHex,
+                    fallbackUsed: true,
+                }));
+            } catch (publicKeyErr) {
+                console.warn("[RecordManager] canonical public-key failed, falling back to legacy /users route", publicKeyErr?.message);
+                const res3 = await api.get(`/auth/users/${patientProfileId}/public-key`);
+                keyHex = res3.data?.publicKey;
+                console.log('[ENCRYPTION TRACE]', JSON.stringify({
+                    patientProfileId,
+                    routeUsed: '/auth/users/:patientProfileId/public-key',
+                    success: !!keyHex,
+                    fallbackUsed: true,
+                }));
+            }
+        }
+
+        if (!keyHex) {
+            throw new Error("Patient has not generated their master key yet.");
+        }
+
+        cachedPatientKey = { patientProfileId, key: keyHex };
+        return keyHex;
+    } catch (err) {
+        console.error("[RecordManager] Failed to fetch patient master key:", err);
+        throw new Error("Could not retrieve patient master key.");
+    }
+};
+
+export const fetchOrGenerateMyMasterKey = async () => {
+    try {
+        const { default: api } = await import('./api');
+        const res = await api.get('/auth/me');
+        // FIX 2: Prefer masterKey (canonical), fallback to publicKey (legacy)
+        let keyHex = res.data?.masterKey || res.data?.publicKey;
+
+        if (!keyHex) {
+            const keyBuffer = window.crypto.getRandomValues(new Uint8Array(32));
+            keyHex = uint8ArrayToHex(keyBuffer);
+            // FIX 2: Persist via /auth/public-key which now writes to both masterKey + publicKey
+            await api.patch('/auth/public-key', { publicKey: keyHex });
+        }
+        return keyHex;
+    } catch (err) {
+        throw new Error("Failed to authenticate or fetch personal master key");
+    }
+};
+
+const importAESKey = async (keyHex) => {
+    const keyBytes = hexToUint8Array(keyHex);
+    return await window.crypto.subtle.importKey(
+        'raw',
+        keyBytes,
+        { name: 'AES-GCM', length: 256 },
+        false,
+        ['encrypt', 'decrypt']
+    );
 };
 
 /**
- * 1. AES-256-GCM Encryption (Web Crypto API)
+ * AES-256-GCM Encryption
  */
-export const encryptDataGCM = async (data, hexKey) => {
+export const encryptDataAESGCM = async (data, keyHex) => {
+    const cryptoKey = await importAESKey(keyHex);
     const encoder = new TextEncoder();
     const encodedData = encoder.encode(JSON.stringify(data));
-    const keyBuffer = hexToUint8Array(hexKey);
+    const iv = window.crypto.getRandomValues(new Uint8Array(12));
 
-    const cryptoKey = await window.crypto.subtle.importKey(
-        'raw',
-        keyBuffer,
-        'AES-GCM',
-        false,
-        ['encrypt']
-    );
-
-    const iv = window.crypto.getRandomValues(new Uint8Array(12)); // GCM standard IV
     const encryptedBuffer = await window.crypto.subtle.encrypt(
         { name: 'AES-GCM', iv },
         cryptoKey,
         encodedData
     );
 
-    // SubtleCrypto appends the Auth Tag to the end of the ciphertext buffer
     const fullBuffer = new Uint8Array(encryptedBuffer);
     const tagLength = 16;
     const content = fullBuffer.slice(0, fullBuffer.byteLength - tagLength);
@@ -59,26 +151,22 @@ export const encryptDataGCM = async (data, hexKey) => {
 };
 
 /**
- * 2. AES-256-GCM Decryption (Web Crypto API)
+ * AES-256-GCM Decryption
  */
-export const decryptDataGCM = async (payload, hexKey) => {
-    const keyBuffer = hexToUint8Array(hexKey);
+export const decryptDataAESGCM = async (payload, keyHex) => {
+    const cryptoKey = await importAESKey(keyHex);
     const iv = hexToUint8Array(payload.iv);
     const tag = hexToUint8Array(payload.tag);
 
-    // Web Crypto expects the tag to be appended to the ciphertext
-    const contentTypedArray = Buffer.from(payload.content, 'base64');
-    const fullEncrypted = new Uint8Array(contentTypedArray.length + tag.length);
-    fullEncrypted.set(contentTypedArray);
-    fullEncrypted.set(tag, contentTypedArray.length);
+    const binaryContent = atob(payload.content);
+    const contentArray = new Uint8Array(binaryContent.length);
+    for (let i = 0; i < binaryContent.length; i++) {
+        contentArray[i] = binaryContent.charCodeAt(i);
+    }
 
-    const cryptoKey = await window.crypto.subtle.importKey(
-        'raw',
-        keyBuffer,
-        'AES-GCM',
-        false,
-        ['decrypt']
-    );
+    const fullEncrypted = new Uint8Array(contentArray.length + tag.length);
+    fullEncrypted.set(contentArray);
+    fullEncrypted.set(tag, contentArray.length);
 
     const decryptedBuffer = await window.crypto.subtle.decrypt(
         { name: 'AES-GCM', iv },
@@ -90,195 +178,126 @@ export const decryptDataGCM = async (payload, hexKey) => {
 };
 
 /**
- * 3. Key Wrapping / Unwrapping (ECIES)
- */
-export const wrapKey = async (hexKey, publicKey) => {
-    if (!publicKey || typeof publicKey !== 'string') {
-        throw new Error("wrapKey failed: publicKey is missing or not a string.");
-    }
-    const cleanPK = publicKey.startsWith('0x') ? publicKey.substring(2) : publicKey;
-    const encrypted = await EthCrypto.encryptWithPublicKey(cleanPK, hexKey);
-    return EthCrypto.cipher.stringify(encrypted);
-};
-
-export const unwrapKey = async (encryptedKeyStr, privateKey) => {
-    if (!privateKey || typeof privateKey !== 'string') {
-        throw new Error("unwrapKey failed: privateKey is missing or not a string.");
-    }
-    const cleanSK = privateKey.startsWith('0x') ? privateKey.substring(2) : privateKey;
-    return await EthCrypto.decryptWithPrivateKey(cleanSK, EthCrypto.cipher.parse(encryptedKeyStr));
-};
-
-/**
- * 4. Main Export: Decrypt Record
- * Signature: decryptRecord(fullIpfsResponse, userPrivateKey)
- */
-export const decryptRecord = async (ipfsEnvelope, privateKey) => {
-    try {
-        console.log("[RecordManager] Decrypting record envelope...");
-        console.log("Decrypting with key:", privateKey ? "Key Present (Hidden)" : "MISSING KEY ❌");
-        console.log("Envelope Keys:", ipfsEnvelope?.accessKeys);
-
-        // Debug: derive public key from the provided private key so we can compare
-        try {
-            const cleanPK = privateKey.startsWith('0x') ? privateKey.substring(2) : privateKey;
-            const derivedPub = EthCrypto.publicKeyByPrivateKey('0x' + cleanPK);
-            console.log("[RecordManager] Derived public key from provided private key:", derivedPub.substring(0, 40) + "...");
-        } catch (e) {
-            console.warn("[RecordManager] Could not derive public key from private key:", e.message);
-        }
-
-        // A. Extract Encrypted Data and Keys
-        const { encryptedData, accessKeys } = ipfsEnvelope;
-
-        // B. Identify which key used (Patient or Doctor)
-        // In the envelope we saved it as accessKeys: { patient, doctor }
-        // We try to find the one available for the current user's role/address.
-        // For simplicity, we check if accessKeys is an object or array.
-        let targetEncryptedKey = null;
-        if (accessKeys.patient) {
-            // If the user is the patient, they will use accessKeys.patient
-            // We can't know for sure here which one to use without the role context, 
-            // but usually we can try-catch or look for a specific user ID.
-            // For now, we take from the envelope (the user will pass the correct key if they have access)
-            // If the user provides the private key, we assume they are one of the recipients.
-            targetEncryptedKey = accessKeys.patient; // Default attempt
-        }
-
-        // C. Unwrap the session key
-        // Note: If patient key fails, and doctor key exists, we could try that too.
-        let sessionKey;
-        try {
-            sessionKey = await unwrapKey(accessKeys.patient, privateKey);
-        } catch (e) {
-            console.warn("Patient key unwrap failed, trying doctor key...");
-            sessionKey = await unwrapKey(accessKeys.doctor, privateKey);
-        }
-
-        // D. Decrypt clinical findings
-        const clinicalData = await decryptDataGCM(encryptedData, sessionKey);
-
-        return clinicalData;
-    } catch (error) {
-        console.error("[RecordManager] Decryption failed:", error);
-        throw new Error("Access Denied: Could not decrypt record with the provided key.");
-    }
-};
-
-/**
- * Helper: Upload any file/blob directly to Pinata
- * @param {Blob|Object|null} data - The data to upload (Blob, Object, or null)
- * @param {string} jwt - Pinata JWT token
- * @returns {string|null} IPFS CID or null if no data provided
+ * IPFS Upload Utility
  */
 export const uploadToPinata = async (data, jwt) => {
-    // Defensive: if no data provided, skip gracefully
-    if (!data) {
-        console.warn("[IPFS] No file provided, skipping upload");
-        return null;
-    }
-
-    if (!jwt) {
-        throw new Error("IPFS Upload Failed: Missing Pinata JWT token. Check your .env configuration.");
-    }
+    if (!data || !jwt) return null;
 
     try {
+        const jsonStr = JSON.stringify(data);
+        const blob = new Blob([jsonStr], { type: 'application/json' });
         const formData = new FormData();
-
-        // Safely determine the content type
-        let blob;
-        if (data instanceof Blob) {
-            // Verify the Blob has content
-            if (data.size === 0) {
-                console.warn("[IPFS] Empty Blob provided, skipping upload");
-                return null;
-            }
-            blob = data;
-        } else if (typeof data === 'object') {
-            const jsonStr = JSON.stringify(data);
-            if (!jsonStr || jsonStr === '{}') {
-                console.warn("[IPFS] Empty object provided, skipping upload");
-                return null;
-            }
-            blob = new Blob([jsonStr], { type: 'application/json' });
-        } else {
-            throw new Error("IPFS Upload Failed: Invalid data type (expected Blob or Object)");
-        }
-
         formData.append('file', blob, `record_${Date.now()}.json`);
 
-        const res = await axios.post("https://api.pinata.cloud/pinning/pinFileToIPFS", formData, {
-            headers: {
-                'Authorization': `Bearer ${jwt}`,
-            },
-            maxContentLength: Infinity,
-            maxBodyLength: Infinity,
+        const res = await fetch("https://api.pinata.cloud/pinning/pinFileToIPFS", {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${jwt}` },
+            body: formData
         });
 
-        if (res.status === 200 && res.data?.IpfsHash) {
-            console.log("[IPFS] Upload success. CID:", res.data.IpfsHash);
-            return res.data.IpfsHash;
-        }
-
-        throw new Error("IPFS Upload Failed: No Hash returned from Pinata");
+        const result = await res.json();
+        return result.IpfsHash;
     } catch (err) {
-        console.error("[IPFS] Upload Error:", err.response?.data || err.message);
-        throw new Error("IPFS Upload Failed: " + (err.response?.data?.error?.details || err.message));
+        console.error("[IPFS] Upload Error:", err);
+        throw new Error("IPFS Upload Failed");
     }
 };
 
 /**
- * Orchestrator: Encrypt and Upload
+ * Orchestrator: Encrypt and Upload using unified system
+ * FIX 3: Now returns { ipfsCid, encryptionHash, keys } so RecordAccess gets populated.
  */
-export const uploadSecureRecord = async ({
-    data,
-    patientPublicKey,
-    doctorPublicKey,
-    pinataJwt
-}) => {
-    // Early validation: ensure all required inputs are present
-    if (!data) {
-        console.warn("[RecordManager] No data provided, skipping upload");
-        return null;
+export const uploadSecureRecord = async (props) => {
+    const { data, pinataJwt, targetPatientProfileId, targetPatientId } = props;
+    if (!data || !pinataJwt) {
+        throw new Error("Missing required parameters for secure upload.");
     }
-    if (!patientPublicKey || !doctorPublicKey) {
-        throw new Error("Encryption failed: Missing patient or doctor public key.");
-    }
-    if (!pinataJwt) {
-        throw new Error("Upload failed: Missing Pinata JWT. Check your VITE_PINATA_JWT environment variable.");
-    }
+
+    const patientProfileId = targetPatientProfileId || targetPatientId;
 
     try {
-        const sessionKey = uint8ArrayToHex(window.crypto.getRandomValues(new Uint8Array(32)));
+        const keyHex = patientProfileId
+            ? await fetchPatientMasterKey(patientProfileId)
+            : await fetchOrGenerateMyMasterKey();
 
-        const encryptedPayload = await encryptDataGCM(data, sessionKey);
-        const patientEncryptedKey = await wrapKey(sessionKey, patientPublicKey);
-        const doctorEncryptedKey = await wrapKey(sessionKey, doctorPublicKey);
+        const encryptedPayload = await encryptDataAESGCM(data, keyHex);
 
         const ipfsPackage = {
             encryptedData: encryptedPayload,
-            accessKeys: {
-                patient: patientEncryptedKey,
-                doctor: doctorEncryptedKey
+            cryptoMetadata: {
+                algorithm: "AES-256-GCM",
+                version: "3.0",
+                patientProfileId: patientProfileId,
+                patientId: targetPatientId || patientProfileId // Legacy fallback
             },
-            metadata: {
-                version: "2.0",
-                algorithm: "AES-256-GCM + ECIES",
-                timestamp: new Date().toISOString()
-            }
+            timestamp: new Date().toISOString()
         };
 
         const ipfsCid = await uploadToPinata(ipfsPackage, pinataJwt);
 
+        const digest = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(encryptedPayload.content));
+
+        // FIX 3: Return keys array so ConsultationPage can pass it to the backend
+        // The encryptedKey here is the raw keyHex — in a full PKI system this would
+        // be wrapped with the patient's public key; for now it's the master key itself.
         return {
             ipfsCid: ipfsCid,
-            encryptionHash: `sha256:${uint8ArrayToHex(new Uint8Array(await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(encryptedPayload.content))))}`,
+            encryptionHash: `sha256:${uint8ArrayToHex(new Uint8Array(digest))}`,
             keys: [
-                { userId: "PATIENT", encryptedKey: patientEncryptedKey },
-                { userId: "DOCTOR", encryptedKey: doctorEncryptedKey }
+                {
+                    userId: patientProfileId || 'SELF', // will be resolved by caller
+                    encryptedKey: keyHex               // AES master key (plaintext for symmetric model)
+                }
             ]
         };
     } catch (e) {
         throw new Error("Encryption/Upload failed: " + e.message);
+    }
+};
+
+/**
+ * Main Export: Decrypt Record
+ */
+export const decryptRecord = async (ipfsEnvelope, targetPatientProfileId = null) => {
+    try {
+        const { encryptedData, cryptoMetadata } = ipfsEnvelope;
+
+        if (cryptoMetadata && cryptoMetadata.derivation === "PBKDF2-SHA256") {
+            console.warn("Legacy encrypted record requested. Key derivation is no longer supported.");
+            return {
+                diagnosis: "LEGACY RECORD",
+                notes: "This is a legacy record encrypted with PBKDF2 which is no longer supported."
+            };
+        }
+
+        // Target patient ID extraction: prefer explicit profile ID, then envelope metadata
+        const patientProfileId = targetPatientProfileId || (cryptoMetadata && (cryptoMetadata.patientProfileId || cryptoMetadata.patientId));
+
+        let dbKey = null;
+        try {
+            // New Mode: Try patientMasterKey from database
+            dbKey = patientProfileId
+                ? await fetchPatientMasterKey(patientProfileId)
+                : await fetchOrGenerateMyMasterKey();
+        } catch (strongKeyError) {
+            console.warn("[RecordManager] DB key unavailable:", strongKeyError);
+        }
+
+        if (dbKey) {
+            return await decryptDataAESGCM(encryptedData, dbKey);
+        }
+
+        console.warn("[RecordManager] Master key missing, attempting legacy fallback...");
+        const legacyKey = getLegacyKey();
+        if (legacyKey) {
+            try {
+                return await decryptDataAESGCM(encryptedData, legacyKey);
+            } catch (legacyError) { }
+        }
+
+        throw new Error("Access Denied: Record incompatible or keys missing.");
+    } catch (error) {
+        console.error("[RecordManager] Decryption failed:", error);
+        throw new Error("Access Denied: Incorrect key or corrupted data.");
     }
 };

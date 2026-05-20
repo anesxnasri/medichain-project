@@ -65,7 +65,7 @@ export class RecordsBlockchainService {
       const record =
         await this.medicalRecordsContract.getMedicalRecord(recordIdBytes);
 
-      // The record is returned as a tuple: [ipfsCid, encryptionHash, timestamp, addedBy, patientIdHash]
+      // The record is returned as a tuple: [ipfsCid, encryptionHash, timestamp, addedBy, patientProfileIdHash]
       const storedIpfsHash = record.ipfsCid || record[0];
 
       if (!storedIpfsHash || storedIpfsHash === '') {
@@ -104,7 +104,7 @@ export class RecordsBlockchainService {
     encryptionHash: string;
     timestamp: number;
     addedBy: string;
-    patientIdHash: string;
+    patientProfileIdHash: string;
   }> {
     this.logger.log(`Fetching medical record: ${recordId}`);
 
@@ -124,10 +124,44 @@ export class RecordsBlockchainService {
         encryptionHash: record.encryptionHash || record[1],
         timestamp: Number(record.timestamp || record[2]),
         addedBy: record.addedBy || record[3],
-        patientIdHash: record.patientIdHash || record[4],
+        patientProfileIdHash: record.patientProfileIdHash || record[4],
       };
     } catch (error) {
       this.logger.error(`Failed to fetch medical record: ${error.message}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Syncs one or more patient record hashes to the MedicalRecords contract.
+   * The contract method is plural, but this wrapper preserves the requested
+   * singular service API name for callers that sync a single record.
+   */
+  async syncPatientRecord(
+    patientAddress: string,
+    patientIdHash: string | string[],
+  ): Promise<void> {
+    this.logger.log(`Syncing patient record(s) for ${patientAddress}`);
+
+    const patientIdHashes = Array.isArray(patientIdHash)
+      ? patientIdHash
+      : [patientIdHash];
+
+    const normalizedHashes = patientIdHashes.map((hash) =>
+      hash.startsWith('0x') ? hash : ethers.id(hash),
+    );
+
+    try {
+      const tx = await this.medicalRecordsContract.syncPatientRecords(
+        patientAddress,
+        normalizedHashes,
+      );
+      await tx.wait();
+      this.logger.log(
+        `Synced ${normalizedHashes.length} patient record hash(es) for ${patientAddress}`,
+      );
+    } catch (error) {
+      this.logger.error(`Failed to sync patient record(s): ${error.message}`);
       throw error;
     }
   }

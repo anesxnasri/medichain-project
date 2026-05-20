@@ -30,9 +30,26 @@ export class AuditService implements OnModuleInit {
       this.logger.log(`Audit: Record ${recordId} accessed by ${viewer} for: ${reason}`);
       
       try {
+        const strRecordId = recordId.toString();
+        const record = await this.prisma.recordMetadata.findUnique({
+          where: { id: strRecordId }
+        });
+        
+        if (!record) {
+          this.logger.error(`Audit entry failed: Record ${strRecordId} not found in DB`);
+          return;
+        }
+
+        const actor = await this.prisma.user.findFirst({
+          where: { walletAddress: { equals: viewer.toLowerCase(), mode: 'insensitive' } }
+        });
+
         await this.prisma.recordAuditLog.create({
           data: {
-            recordId: recordId.toString(),
+            recordId: strRecordId,
+            patientProfileId: record.patientProfileId,
+            actorUserId: actor?.id,
+            doctorUserId: actor?.role === 'DOCTOR' ? actor.id : undefined,
             actorWallet: viewer.toLowerCase(),
             action: 'ACCESS',
             reason: reason,
@@ -40,7 +57,7 @@ export class AuditService implements OnModuleInit {
             occurredAt: new Date(Number(timestamp) * 1000),
           }
         });
-      } catch (err) {
+      } catch (err: any) {
         this.logger.error(`Failed to log audit event: ${err.message}`);
       }
     });
@@ -49,9 +66,26 @@ export class AuditService implements OnModuleInit {
       this.logger.log(`Audit: Record ${recordId} updated by ${updatedBy}`);
       
       try {
+        const strRecordId = recordId.toString();
+        const record = await this.prisma.recordMetadata.findUnique({
+          where: { id: strRecordId }
+        });
+
+        if (!record) {
+          this.logger.error(`Audit update failed: Record ${strRecordId} not found in DB`);
+          return;
+        }
+
+        const actor = await this.prisma.user.findFirst({
+          where: { walletAddress: { equals: updatedBy.toLowerCase(), mode: 'insensitive' } }
+        });
+
         await this.prisma.recordAuditLog.create({
           data: {
-            recordId: recordId.toString(),
+            recordId: strRecordId,
+            patientProfileId: record.patientProfileId,
+            actorUserId: actor?.id,
+            doctorUserId: actor?.role === 'DOCTOR' ? actor.id : undefined,
             actorWallet: updatedBy.toLowerCase(),
             action: 'UPDATE',
             reason: `CID changed from ${oldCid.slice(0,10)}... to ${newCid.slice(0,10)}...`,
@@ -59,7 +93,7 @@ export class AuditService implements OnModuleInit {
             occurredAt: new Date(Number(timestamp) * 1000),
           }
         });
-      } catch (err) {
+      } catch (err: any) {
         this.logger.error(`Failed to log audit update: ${err.message}`);
       }
     });

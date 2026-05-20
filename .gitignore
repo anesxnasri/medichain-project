@@ -78,3 +78,5 @@ backend/verify-sepolia.js
 Thumbs.db
 docs/
 logs/
+iot_simulation/keys/*.pem
+!iot_simulation/keys/*_public.pem

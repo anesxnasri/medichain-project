@@ -6,6 +6,8 @@ import {
     CalendarPlus, X, Clock, AlertCircle, CheckCircle, Stethoscope
 } from 'lucide-react';
 import api from '../../utils/api';
+import BlockchainLoader from '../../components/ui/BlockchainLoader';
+import { useBlockchainOperation } from '../../hooks/useBlockchainOperation';
 
 const DoctorPatients = () => {
     const navigate = useNavigate();
@@ -24,6 +26,11 @@ const DoctorPatients = () => {
         timeframe: '1_WEEK'
     });
     const [submitting, setSubmitting] = useState(false);
+
+    const bookingOp = useBlockchainOperation({
+        steps: ["Checking availability...", "Recording on blockchain...", "Confirming appointment..."],
+        operationLabel: "Booking Appointment"
+    });
 
     useEffect(() => {
         let isMounted = true;
@@ -84,13 +91,24 @@ const DoctorPatients = () => {
         }
 
         try {
-            setSubmitting(true);
-            await api.post('/appointments/request', {
-                patientId: selectedPatient.walletAddress || selectedPatient.userId,
-                suggestedDate: requestForm.suggestedDate || new Date().toISOString(),
-                notes: requestForm.notes,
-                priority: requestForm.priority,
-                timeframe: requestForm.timeframe
+            await bookingOp.execute(async () => {
+                // pId is the canonical patientProfileId (referenced as userId)
+                const pId = selectedPatient.userId || selectedPatient.id || selectedPatient.walletAddress;
+                const response = await api.post('/appointments/request', {
+                    patientProfileId: pId,
+                    patientId: pId, // Keep patientId only as fallback
+                    suggestedDate: requestForm.suggestedDate || new Date().toISOString(),
+                    notes: requestForm.notes,
+                    priority: requestForm.priority,
+                    timeframe: requestForm.timeframe
+                });
+
+                console.log('[APPOINTMENT FLOW]', JSON.stringify({
+                    doctorId: null,
+                    patientProfileId: pId,
+                    appointmentId: response.data?.id || response.data?.appointmentId || null,
+                    responseStatus: response.status,
+                }));
             });
             setIsRequestModalOpen(false);
             setSelectedPatient(null);
@@ -98,19 +116,33 @@ const DoctorPatients = () => {
         } catch (err) {
             console.error('[DoctorPatients] Request failed:', err);
             alert(`Failed to request appointment: ${err.response?.data?.message || err.message}`);
-        } finally {
-            setSubmitting(false);
         }
     };
 
-    // ─── Start Instant Consultation (Walk-In) ────────────────────────
+    const sessionOp = useBlockchainOperation({
+        steps: ["Opening session...", "Registering on-chain...", "Session active"],
+        operationLabel: "Starting Admission Session"
+    });
+
     const handleStartConsultation = async (patient) => {
         try {
-            const res = await api.post('/appointments/walk-in', {
-                patientId: patient.walletAddress || patient.userId
+            await sessionOp.execute(async () => {
+                // patient.id is the canonical PatientProfile.id expected by the backend.
+                const pId = patient.id || patient.patientProfileId || patient.userId || patient.walletAddress;
+                const response = await api.post('/appointments/walk-in', {
+                    patientProfileId: pId,
+                    patientId: pId // Keep patientId only as fallback
+                });
+
+                const appointmentId = response.data?.appointmentId || response.data?.id;
+                console.log('[APPOINTMENT FLOW]', JSON.stringify({
+                    doctorId: null,
+                    patientProfileId: pId,
+                    appointmentId: appointmentId || null,
+                    responseStatus: response.status,
+                }));
+                navigate(`/doctor/consultation/${appointmentId}`);
             });
-            const { appointmentId } = res.data;
-            navigate(`/doctor/consultation/${appointmentId}`);
         } catch (err) {
             console.error('[DoctorPatients] Walk-in creation failed:', err);
             alert(`Failed to start consultation: ${err.response?.data?.message || err.message}`);
@@ -127,6 +159,8 @@ const DoctorPatients = () => {
 
     return (
         <div className="space-y-6 animate-fade-in">
+            <BlockchainLoader {...bookingOp} isVisible={bookingOp.isLoading} />
+            <BlockchainLoader {...sessionOp} isVisible={sessionOp.isLoading} />
             {/* Header */}
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <div>
@@ -236,7 +270,9 @@ const DoctorPatients = () => {
                                                 <button
                                                     onClick={(e) => {
                                                         e.stopPropagation();
-                                                        navigate(`/doctor/records?patientId=${patient.walletAddress || patient.userId}`);
+                                                        // Use patientProfileId (canonical userId) for navigation
+                                                        const pId = patient.userId || patient.id || patient.walletAddress;
+                                                        navigate(`/doctor/records?patientProfileId=${pId}`);
                                                     }}
                                                     className="px-3 py-2 bg-white text-indigo-600 border border-indigo-200 text-[10px] font-bold rounded-xl hover:bg-indigo-50 transition-all flex items-center gap-2 whitespace-nowrap active:scale-95"
                                                 >

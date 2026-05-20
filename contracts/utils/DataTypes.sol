@@ -64,11 +64,48 @@ library DataTypes {
         bool isCancelled;
     }
 
+    /**
+     * @dev IoTDevice — on-chain identity record for a registered wearable/sensor.
+     *
+     * @param deviceWallet   Ethereum address acting as the device's unique on-chain identity.
+     * @param deviceType     Machine-readable category string  (e.g. "heart_rate_monitor", "spo2_sensor").
+     * @param deviceName     Human-readable label               (e.g. "Polar H10 — Bed 4").
+     * @param metadataHash   keccak256 or CID of off-chain JSON with extended device specs / firmware info.
+     * @param publicKeyHash  keccak256 of the device's secp256k1 public key used for signature verification.
+     * @param roomId         Permanent room identifier where the device is located.
+     * @param hospitalAdmin  Address of the Hospital Admin who registered this device (ownership anchor).
+     * @param registeredAt   Block timestamp at registration.
+     * @param lastUpdate     Block timestamp of the most recent reading submission.
+     * @param isActive       Whether the device is authorised to submit readings.
+     */
     struct IoTDevice {
         address deviceWallet;
         string deviceType;
         string deviceName;
-        uint256 lastUpdate;
+        bytes32 metadataHash; // keccak256 / CID of off-chain device spec document
+        bytes32 publicKeyHash; // keccak256 of the device's raw public key bytes
+        string roomId; // Permanent room binding
+        address hospitalAdmin; // which hospital admin owns this device
+        uint256 registeredAt; // immutable creation timestamp
+        uint256 lastUpdate; // updated on every reading
+        bool isActive;
+    }
+
+    /**
+     * @dev AdmissionSession - Links a patient to a room for a specific timeframe.
+     * @param sessionId      Unique identifier for the admission session.
+     * @param roomId         Room identifier.
+     * @param patientId      Patient identifier (can be patientIdHash).
+     * @param startTime      When the session started.
+     * @param endTime        When the session ended (0 if active).
+     * @param isActive       Whether the session is currently active.
+     */
+    struct AdmissionSession {
+        bytes32 sessionId;
+        string roomId;
+        bytes32 patientId;
+        uint256 startTime;
+        uint256 endTime;
         bool isActive;
     }
 }

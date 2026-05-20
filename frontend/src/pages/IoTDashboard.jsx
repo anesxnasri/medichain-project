@@ -2,11 +2,12 @@ import React, { useState } from 'react';
 import HeartRateChart from '../components/IoT/HeartRateChart';
 import { ShieldCheck, ShieldAlert, User, MapPin, Battery } from 'lucide-react';
 
-const IoTDashboard = () => {
+const IoTDashboard = ({ patientName = 'Unknown Patient', patientId = '---', patientProfileId: propPatientProfileId = '', deviceId = '---', currentHub = 'Offline' }) => {
     const [latestMetric, setLatestMetric] = useState(null);
+    const patientProfileId = propPatientProfileId || patientId;
 
     return (
-        <div className="min-h-screen bg-slate-50 p-4 md:p-8">
+        <div className="bg-slate-50 p-4 md:p-8 rounded-2xl border border-slate-100 mb-8">
             <div className="max-w-6xl mx-auto">
                 {/* Header */}
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
@@ -29,7 +30,7 @@ const IoTDashboard = () => {
                         <div className="grid grid-cols-2 gap-4">
                             <div className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm">
                                 <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Device ID</p>
-                                <p className="font-bold text-slate-700">{latestMetric?.device_id || '---'}</p>
+                                <p className="font-bold text-slate-700">{latestMetric?.device_id || deviceId}</p>
                             </div>
                             <div className="bg-white p-4 rounded-xl border border-slate-100 shadow-sm">
                                 <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Battery</p>
@@ -75,7 +76,7 @@ const IoTDashboard = () => {
                                     </div>
                                     <div>
                                         <p className="text-xs text-slate-400 font-medium tracking-tight">Name & ID</p>
-                                        <p className="text-sm font-bold text-slate-700">John Doe ({latestMetric?.patient_id || 'P001'})</p>
+                                        <p className="text-sm font-bold text-slate-700">{patientName} ({latestMetric?.patient_id || patientProfileId})</p>
                                     </div>
                                 </div>
                                 <div className="flex items-center gap-3">
@@ -84,7 +85,7 @@ const IoTDashboard = () => {
                                     </div>
                                     <div>
                                         <p className="text-xs text-slate-400 font-medium tracking-tight">Current Hub</p>
-                                        <p className="text-sm font-bold text-slate-700">Fog Node: Edge_014</p>
+                                        <p className="text-sm font-bold text-slate-700">{currentHub}</p>
                                     </div>
                                 </div>
                             </div>

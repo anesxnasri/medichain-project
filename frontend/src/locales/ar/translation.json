@@ -1,6 +1,5 @@
 {
   "welcome": "مرحبًا",
-  "dashboard": "لوحة التحكم",
   "patients": "المرضى",
   "records": "السجلات الطبية",
   "appointments": {
@@ -75,6 +74,8 @@
     "my_appointments": "مواعيدي",
     "tasks": "المهام",
     "booking": "الحجوزات",
+    "opservation": "المراقبة",
+    "rooms": "الغرف والأجهزة",
     "logout": "تسجيل الخروج"
   },
   "navbar": {

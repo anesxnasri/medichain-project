@@ -1,34 +1,9 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, Outlet } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+
 import { Web3Provider, useWeb3 } from './contexts/Web3Context';
 import { Web3AuthProvider, useWeb3Auth } from './contexts/Web3AuthContext';
 import { ROLES } from './utils/constants';
-
-// --- Debug Component ---
-const ExportKeyButton = () => {
-  const { getPrivateKey, loggedIn } = useWeb3Auth();
-
-  if (!loggedIn) return null;
-
-  const handleExportKey = async () => {
-    try {
-      const key = await getPrivateKey();
-      console.log("🔐 PRIVATE KEY:", key);
-      alert(`Your Private Key (Check Console for full copy):\n${key}`);
-    } catch (err) {
-      console.error("Export failed:", err);
-    }
-  };
-
-  return (
-    <button
-      onClick={handleExportKey}
-      className="fixed bottom-4 right-4 bg-red-600 text-white px-4 py-2 rounded shadow-lg hover:bg-red-700 z-[9999] flex items-center gap-2 font-bold transition-all transform hover:scale-105"
-    >
-      🔑 Export Private Key
-    </button>
-  );
-};
 
 // Pages
 import Home from './pages/Home';
@@ -50,135 +25,55 @@ import MainLayout from './components/Layout/MainLayout';
 import PatientLayout from './components/Layout/PatientLayout';
 import PendingApproval from './pages/PendingApproval';
 import ConsultationPage from './pages/ConsultationPage';
+import RoomsDashboard from './pages/admin/RoomsDashboard';
+import RoomDetails from './pages/admin/RoomDetails';
+import AddDevice from './pages/admin/AddDevice';
+import RoomsDevices from './pages/hospital/RoomsDevices';
 
-// Loading & Error Components
-import { Loader2, AlertCircle, ShieldCheck } from 'lucide-react';
-import './i18n'; // Initialize i18n
 
-// --- Component: Global Loading Screen (Hard Block) ---
-const LoadingSpinner = ({ text = "Synchronizing Secure Identity...", error = null, onReset = null }) => (
-  <div className="fixed inset-0 z-[10000] bg-slate-900 flex flex-col items-center justify-center text-white px-6">
-    <div className="relative mb-8">
-      {/* Outer Glow */}
-      <div className="absolute inset-0 bg-indigo-500/20 blur-3xl rounded-full"></div>
-
-      {/* Animated Rings */}
-      <div className="w-24 h-24 border-4 border-indigo-500/20 border-t-indigo-500 rounded-full animate-spin"></div>
-      <div className="absolute inset-2 border-4 border-emerald-500/20 border-t-emerald-500 rounded-full animate-spin-reverse"></div>
-
-      {/* Central Icon */}
-      <div className="absolute inset-0 flex items-center justify-center">
-        {error ? (
-          <AlertCircle className="w-10 h-10 text-red-400" />
-        ) : (
-          <ShieldCheck className="w-10 h-10 text-indigo-400" />
-        )}
-      </div>
-    </div>
-
-    <h2 className={`text-2xl font-bold bg-clip-text text-transparent animate-pulse ${error ? 'from-red-400 to-orange-400' : 'from-indigo-400 to-emerald-400'}`}>
-      {error ? "Security Initialization Blocked" : text}
-    </h2>
-
-    <p className="mt-2 text-slate-400 text-sm font-mono text-center max-w-md">
-      {error ? error.message : "Extracting Wallet & Encryption Keys..."}
-    </p>
-
-    {error ? (
-      <div className="mt-10 flex flex-col items-center gap-4">
-        <button
-          onClick={onReset}
-          className="px-8 py-4 bg-red-600 hover:bg-red-700 text-white rounded-2xl font-black text-sm uppercase tracking-widest shadow-2xl shadow-red-900/40 transition-all active:scale-95 border border-red-500/30"
-        >
-          Generate New Keys (Warning: Old encrypted data will be unreadable)
-        </button>
-        <p className="text-[10px] text-slate-500 font-bold uppercase tracking-tighter">
-          This will override the public key on the server for your {error.role} profile
-        </p>
-        <button
-          onClick={() => window.location.reload()}
-          className="text-slate-500 text-xs hover:underline mt-2"
-        >
-          Try Refreshing Page First
-        </button>
-      </div>
-    ) : (
-      <div className="mt-8 flex gap-2">
-        <div className="w-3 h-3 bg-indigo-500 rounded-full animate-bounce [animation-delay:-0.3s]"></div>
-        <div className="w-3 h-3 bg-emerald-500 rounded-full animate-bounce [animation-delay:-0.15s]"></div>
-        <div className="w-3 h-3 bg-indigo-500 rounded-full animate-bounce"></div>
-      </div>
-    )}
-  </div>
-);
-
-// --- Component: Protective Route Wrapper ---
+/* ---------------------------
+   Protected Route (FIXED)
+----------------------------*/
 const ProtectedRoute = ({ children, requiredRole }) => {
-  const { account, userRole, isLoading } = useWeb3();
+  const { account, userRole, authState } = useWeb3();
+  const { isAuthenticated } = useWeb3Auth();
 
-  // Fallback check from localStorage if context is still syncing
-  const storageRoleStr = localStorage.getItem('userRole');
-  const storageRole = storageRoleStr ? (isNaN(storageRoleStr) ? ROLES[storageRoleStr] : parseInt(storageRoleStr)) : null;
-  const effectiveRole = userRole !== ROLES.NONE ? userRole : (storageRole || ROLES.GUEST);
+  // ⛔ WAIT until auth system is ready
+  if (authState === 'initializing') return null;
 
-  console.log('🛡️ [ProtectedRoute] Check:', {
-    requiredRole,
-    contextRole: userRole,
-    storageRole,
-    effectiveRole,
-    account: !!account
-  });
+  // ⛔ still syncing Web3Auth
+  if (!isAuthenticated || !account) return <Navigate to="/" replace />;
 
-  if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center text-indigo-600 bg-slate-50">
-        <Loader2 className="w-10 h-10 animate-spin" />
-      </div>
-    );
-  }
-
-  if (!account) {
-    return <Navigate to="/" replace />;
-  }
-
-  // Handle Guest / Pending Approval
-  if (effectiveRole === ROLES.GUEST || effectiveRole === ROLES.NONE) {
-    // If they are specifically trying to access a page requiring a role, but are a guest
-    if (requiredRole && requiredRole !== ROLES.GUEST) {
-      return <Navigate to="/pending-approval" replace />;
-    }
-  }
-
-  if (requiredRole && effectiveRole !== requiredRole) {
-    return (
-      <div className="min-h-screen pt-32 text-center px-4">
-        <div className="max-w-md mx-auto p-8 card-premium border-red-100">
-          <AlertCircle className="w-12 h-12 text-red-500 mx-auto mb-4" />
-          <h2 className="text-2xl font-bold text-slate-900 mb-2">Access Denied</h2>
-          <p className="text-slate-600">You do not have permission to view this page. (Your role: {effectiveRole})</p>
-        </div>
-      </div>
-    );
+  // ⛔ role check
+  if (
+    requiredRole !== undefined &&
+    userRole !== requiredRole
+  ) {
+    return <Navigate to="/pending-approval" replace />;
   }
 
   return children;
 };
 
-// --- Component: App Routes Configuration ---
+/* ---------------------------
+   Routes
+----------------------------*/
 function AppRoutes() {
   return (
     <Routes>
-      {/* Public Routes */}
+
+      {/* Public */}
       <Route path="/" element={<Home />} />
+      <Route path="/login" element={<Home />} />
       <Route path="/claim" element={<ClaimAccount />} />
       <Route path="/pending-approval" element={<PendingApproval />} />
 
-      {/* Protected Layout Routes */}
+      {/* Layout Protected */}
       <Route element={<MainLayout />}>
 
-        {/* Super Admin */}
+        {/* Admin */}
         <Route
-          path="/admin/*"
+          path="/admin"
           element={
             <ProtectedRoute requiredRole={ROLES.SUPER_ADMIN}>
               <SuperAdminDashboard />
@@ -186,33 +81,83 @@ function AppRoutes() {
           }
         />
 
-        {/* Hospital Admin */}
+        {/* Hospital */}
         <Route
-          path="/hospital/*"
+          path="/hospital"
           element={
             <ProtectedRoute requiredRole={ROLES.HOSPITAL_ADMIN}>
               <HospitalAdminDashboard />
             </ProtectedRoute>
           }
         />
-
-        {/* Doctor */}
         <Route
-          path="/doctor/*"
+          path="/hospital/rooms"
           element={
-            <ProtectedRoute requiredRole={ROLES.DOCTOR}>
-              <Routes>
-                <Route index element={<DoctorDashboard />} />
-                <Route path="consultation/:appointmentId" element={<ConsultationPage />} />
-                <Route path="patients" element={<DoctorPatients />} />
-                <Route path="appointments" element={<DoctorAppointments />} />
-                <Route path="records" element={<MedicalRecords />} />
-              </Routes>
+            <ProtectedRoute requiredRole={ROLES.HOSPITAL_ADMIN}>
+              <RoomsDevices />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/admin/rooms/:roomId"
+          element={
+            <ProtectedRoute requiredRole={ROLES.HOSPITAL_ADMIN}>
+              <RoomDetails />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/admin/rooms/:roomId/devices/add"
+          element={
+            <ProtectedRoute requiredRole={ROLES.HOSPITAL_ADMIN}>
+              <AddDevice />
             </ProtectedRoute>
           }
         />
 
-        {/* Patient */}
+        {/* Doctor (FIXED: no nested <Routes>) */}
+        <Route
+          path="/doctor"
+          element={
+            <ProtectedRoute requiredRole={ROLES.DOCTOR}>
+              <DoctorDashboard />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/doctor/patients"
+          element={
+            <ProtectedRoute requiredRole={ROLES.DOCTOR}>
+              <DoctorPatients />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/doctor/appointments"
+          element={
+            <ProtectedRoute requiredRole={ROLES.DOCTOR}>
+              <DoctorAppointments />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/doctor/consultation/:appointmentId"
+          element={
+            <ProtectedRoute requiredRole={ROLES.DOCTOR}>
+              <ConsultationPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/doctor/records"
+          element={
+            <ProtectedRoute requiredRole={ROLES.DOCTOR}>
+              <MedicalRecords />
+            </ProtectedRoute>
+          }
+        />
+
+        {/* Patient (layout preserved) */}
         <Route
           path="/patient"
           element={
@@ -232,64 +177,116 @@ function AppRoutes() {
           path="/assistant"
           element={
             <ProtectedRoute requiredRole={ROLES.ASSISTANT}>
-              <Outlet />
+              <AssistantDashboard />
             </ProtectedRoute>
           }
-        >
-          <Route index element={<AssistantDashboard />} />
-          <Route path="tasks" element={<AssistantTasks />} />
-          <Route path="calendar" element={<AssistantCalendar />} />
-        </Route>
+        />
+        <Route
+          path="/assistant/tasks"
+          element={
+            <ProtectedRoute requiredRole={ROLES.ASSISTANT}>
+              <AssistantTasks />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/assistant/calendar"
+          element={
+            <ProtectedRoute requiredRole={ROLES.ASSISTANT}>
+              <AssistantCalendar />
+            </ProtectedRoute>
+          }
+        />
 
-        {/* IoT Dashboard (Public for Demo) */}
+        {/* IoT */}
         <Route path="/iot" element={<IoTDashboard />} />
+
       </Route>
 
-      {/* Fallback */}
+      {/* fallback */}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }
 
-// --- Main App Entry ---
-function App() {
-  return (
-    <Web3AuthProvider>
-      <AppContent />
-    </Web3AuthProvider>
+/* ---------------------------
+   Web3Auth Config
+----------------------------*/
+import { Web3AuthProvider as OfficialWeb3AuthProvider } from '@web3auth/modal/react';
+import { WEB3AUTH_NETWORK, CHAIN_NAMESPACES } from '@web3auth/modal';
+
+// ─── Phase 2: Fail-Fast Guard ─────────────────────────────────────────────────
+const _clientId = import.meta.env.VITE_WEB3AUTH_CLIENT_ID;
+if (!_clientId || _clientId === 'YOUR_CLIENT_ID' || _clientId.trim() === '') {
+  throw new Error(
+    '[WEB3AUTH CONFIG] VITE_WEB3AUTH_CLIENT_ID is missing or still a placeholder.\n' +
+    'Action required:\n' +
+    '  1. Go to https://dashboard.web3auth.io/\n' +
+    '  2. Create / open your MediChain project (Sapphire Devnet)\n' +
+    '  3. Copy the Client ID (starts with "B…")\n' +
+    '  4. Add it to frontend/.env as VITE_WEB3AUTH_CLIENT_ID=<your_id>\n' +
+    '  5. Restart the dev server'
   );
 }
+// ─────────────────────────────────────────────────────────────────────────────
 
-// --- Hard Block Guard ---
-// If isInitializing → show loading spinner (always).
-// If user is loggedIn but user.address or user.privateKey is MISSING → show loading spinner.
-// Otherwise → render the app normally.
-function AppContent() {
-  const { isInitializing, loggedIn, user, loadingStage, authError, resetIdentity } = useWeb3Auth();
+const chainConfig = {
+  chainNamespace: CHAIN_NAMESPACES.EIP155,
+  chainId: import.meta.env.VITE_CHAIN_ID || "0x7a69",
+  // IMPORTANT: Web3Auth runs in an iframe at https://wallet.web3auth.io
+  // It CANNOT reach localhost:8545 directly due to browser isolation.
+  // Use the backend RPC proxy (CORS-enabled) for Web3Auth's chain interactions.
+  rpcTarget: import.meta.env.VITE_WEB3AUTH_RPC_URL || import.meta.env.VITE_RPC_URL || "http://127.0.0.1:3000/rpc-proxy",
+  displayName: import.meta.env.VITE_CHAIN_NAME || "Hardhat Localhost",
+  ticker: import.meta.env.VITE_CHAIN_TICKER || "ETH",
+  tickerName: import.meta.env.VITE_CHAIN_TICKER_NAME || "Ethereum",
+};
+const _network = import.meta.env.VITE_WEB3AUTH_NETWORK || WEB3AUTH_NETWORK.SAPPHIRE_DEVNET;
 
-  // Gate 1: If we have a critical auth error (like missing keys), block with Reset option
-  if (authError) {
-    return <LoadingSpinner error={authError} onReset={resetIdentity} />;
-  }
+// ─── Phase 2: Config Diagnostics ─────────────────────────────────────────────
+console.log('[WEB3AUTH CONFIG]', {
+  clientIdPresent: true,
+  clientIdLength: _clientId.length,
+  network: _network,
+  envMode: import.meta.env.MODE,
+});
 
-  // Gate 2: Still initializing Web3Auth SDK
-  if (isInitializing) {
-    return <LoadingSpinner text={loadingStage || "Initializing Secure Wallet..."} />;
-  }
+// ─── Phase 4: Chain Config Diagnostics ───────────────────────────────────────
+console.log('[CHAIN CONFIG]', {
+  chainId: chainConfig.chainId,
+  rpcTarget: chainConfig.rpcTarget,
+  network: _network,
+  displayName: chainConfig.displayName,
+});
+// ─────────────────────────────────────────────────────────────────────────────
 
-  // Gate 3: User IS logged in, but wallet data is incomplete — hard block
-  if (loggedIn && (!user?.address || !user?.privateKey)) {
-    return <LoadingSpinner text="Extracting Wallet Credentials..." />;
-  }
+const config = {
+  web3AuthOptions: {
+    clientId: _clientId,
+    web3AuthNetwork: _network,
+    chainConfig,
+    uiConfig: {
+      uxMode: 'redirect',
+      appName: 'MediChain',
+      theme: 'dark',
+    },
+  },
+};
 
-  // All clear — render the app
+/* ---------------------------
+   App Root
+----------------------------*/
+function App() {
   return (
-    <Web3Provider>
-      <Router>
-        <AppRoutes />
-        <ExportKeyButton />
-      </Router>
-    </Web3Provider>
+    <Router>
+      <OfficialWeb3AuthProvider config={config}>
+        <Web3AuthProvider>
+          <Web3Provider>
+            <AppRoutes />
+          </Web3Provider>
+        </Web3AuthProvider>
+      </OfficialWeb3AuthProvider>
+    </Router>
   );
 }
 

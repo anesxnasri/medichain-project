@@ -294,7 +294,7 @@ const DoctorAppointments = () => {
                                                     </button>
                                                 ) : (
                                                     <button
-                                                        onClick={() => navigate(`/doctor/records?patientId=${appt.patient?.walletAddress || ''}`)}
+                                                        onClick={() => navigate(`/doctor/records?patientProfileId=${appt.patient?.userId || appt.patient?.walletAddress || ''}`)}
                                                         className="inline-flex items-center gap-x-2 px-4 py-2.5 bg-slate-100 text-slate-600 text-[10px] font-black uppercase tracking-widest rounded-xl hover:bg-slate-200 transition-all whitespace-nowrap"
                                                     >
                                                         <FileText size={14} />

@@ -3,13 +3,18 @@ import { io } from 'socket.io-client';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, AreaChart, Area } from 'recharts';
 import { Activity, Heart } from 'lucide-react';
 
+const SOCKET_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+
 const HeartRateChart = ({ onDataUpdate }) => {
     const [data, setData] = useState([]);
     const socketRef = useRef(null);
 
     useEffect(() => {
-        // Connect to NestJS Backend
-        socketRef.current = io('http://localhost:3000');
+        // Connect to NestJS backend — must use backend port, NOT Vite dev server
+        console.log('[SOCKET INIT]', { socketBaseUrl: SOCKET_BASE_URL, namespace: '/' });
+        socketRef.current = io(SOCKET_BASE_URL, {
+            transports: ['websocket', 'polling'],
+        });
 
         socketRef.current.on('connect', () => {
             console.log('Connected to IoT WebSocket');

@@ -35,9 +35,9 @@ export class RecordsController {
     return this.blockchainService.verifyRecordIntegrity(id, ipfsHash);
   }
 
-  @Get('patient/:patientId')
-  async getByPatient(@Param('patientId') patientId: string) {
-    return this.recordsService.findByPatientId(patientId);
+  @Get('patient/:patientProfileId')
+  async getByPatient(@Param('patientProfileId') patientProfileId: string) {
+    return this.recordsService.findByPatientProfileId(patientProfileId);
   }
 
   @Get('doctor/:doctorId')
@@ -45,12 +45,12 @@ export class RecordsController {
     return this.recordsService.findByDoctor(doctorId);
   }
 
-  @Delete(':recordHash/:patientId')
+  @Delete(':recordHash/:patientProfileId')
   async deleteRecord(
     @Param('recordHash') recordHash: string,
-    @Param('patientId') patientId: string,
+    @Param('patientProfileId') patientProfileId: string,
   ) {
-    return this.recordsService.deleteRecord(recordHash, patientId);
+    return this.recordsService.deleteRecord(recordHash, patientProfileId);
   }
 
   @Post()
@@ -62,7 +62,12 @@ export class RecordsController {
       'ID:',
       req.user?.id,
     );
-    // In a real scenario, req.user.id is the doctor's userId
-    return this.recordsService.createRecord(req.user, dto);
+    const result = await this.recordsService.createRecord(req.user, dto);
+    console.log('[DEBUG] POST /records returning:', { 
+      recordId: result?.record?.id, 
+      syncSuccess: result?.sync?.success,
+      txId: result?.sync?.txId 
+    });
+    return result;
   }
 }

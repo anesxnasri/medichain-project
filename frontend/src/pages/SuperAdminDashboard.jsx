@@ -19,7 +19,7 @@ import {
     Activity,
     MapPin
 } from 'lucide-react';
-import axios from 'axios';
+import api from '../utils/api';
 import StatsCards from '../components/Admin/StatsCards';
 import AnomaliesChart from '../components/Admin/AnomaliesChart';
 
@@ -50,9 +50,9 @@ const SuperAdminDashboard = () => {
         setFetchLoading(true);
         try {
             const [regRes, invRes, statsRes] = await Promise.all([
-                axios.get(`${import.meta.env.VITE_API_URL}/hospitals`),
-                axios.get(`${import.meta.env.VITE_API_URL}/hospitals/invitations`),
-                axios.get(`${import.meta.env.VITE_API_URL}/stats/global`)
+                api.get(`/hospitals`),
+                api.get(`/hospitals/invitations`),
+                api.get(`/stats/global`)
             ]);
 
             const registered = regRes.data.map(h => ({
@@ -78,7 +78,7 @@ const SuperAdminDashboard = () => {
         setLoading(true);
         setStatusMessage(null);
         try {
-            await axios.post(`${import.meta.env.VITE_API_URL}/hospitals/invite`, data);
+            await api.post(`/hospitals/invite`, data);
 
             setStatusMessage({ type: 'success', text: `Hospital "${data.name}" pre-registered.\nWaiting for Admin login via ${data.adminEmail}.` });
             setIsModalOpen(false);

@@ -97,7 +97,8 @@ export class HospitalsService {
 
     if (!hospital) {
       // Retry case-insensitive (Web3Auth may alter casing)
-      hospital = await this.prisma.hospital.findFirst({
+      // We use findMany and pick the claimed one if possible, or just the first one.
+      const hospitals = await this.prisma.hospital.findMany({
         where: {
           adminWallet: {
             equals: adminWallet,
@@ -122,6 +123,17 @@ export class HospitalsService {
           },
         },
       });
+
+      if (hospitals.length > 0) {
+        // Priority selection:
+        // 1. First hospital with isClaimed = true
+        // 2. First hospital that has doctors
+        // 3. Fallback to the first one found
+        hospital =
+          hospitals.find((h) => (h as any).isClaimed === true) ||
+          hospitals.find((h) => h.doctors.length > 0) ||
+          hospitals[0];
+      }
     }
 
     // Fallback: Find hospital via the User record's hospitalId

@@ -1,151 +1,205 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import { ethers } from 'ethers';
+
 import { useWeb3Auth } from './Web3AuthContext';
 
-// Import ABIs from paths verified in the project
 import UserRegistryABI from '../contracts/UserRegistry.json';
 import MedicalRecordsABI from '../abis/MedicalRecords.json';
 import AppointmentSystemABI from '../contracts/AppointmentSystem.json';
 
-// Import Addresses and Constants
 import { CONTRACT_ADDRESSES, ROLES } from '../utils/constants';
+import { normalizeUserRole } from '../shared/constants/roles';
 import { setWalletHeader } from '../utils/api';
 
-const Web3Context = createContext();
+const Web3Context = createContext(null);
+
+/** Safe fallback returned by useWeb3 when called outside the provider (e.g. during HMR). */
+const WEB3_FALLBACK = Object.freeze({
+    account: null,
+    signer: null,
+    provider: null,
+    web3authProvider: null,
+    userRegistry: null,
+    medicalRecords: null,
+    appointmentSystem: null,
+    userRole: 'NONE',
+    userInfo: null,
+    isLoading: true,
+    isLoggingIn: false,
+    isReady: false,
+    isInitializing: true,
+    authState: 'initializing',
+    error: null,
+    connectWallet: () => {},
+    disconnectWallet: () => {},
+    ensureConnection: () => Promise.resolve(null),
+    initBlockchain: () => Promise.resolve(),
+});
 
 export const Web3Provider = ({ children }) => {
-    const [account, setAccount] = useState(null);
-    const [provider, setProvider] = useState(null);
-    const [signer, setSigner] = useState(null);
-    const [userRegistry, setUserRegistry] = useState(null);
-    const [medicalRecords, setMedicalRecords] = useState(null);
-    const [appointmentSystem, setAppointmentSystem] = useState(null);
-    const [userRole, setUserRole] = useState(ROLES.NONE);
-    const [userInfo, setUserInfo] = useState(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [error, setError] = useState(null);
-
-    // Use localhost Hardhat node for read-only blockchain queries
-    const RPC_URL = "http://127.0.0.1:8545";
-
     const {
-        provider: web3authProvider,
-        loggedIn,
+        web3authProvider,
+        isAuthenticated,
+        authState,
         isLoading: authLoading,
-        loadingStage,
-        userInfo: authUserInfo,
         walletAddress,
-        user: backendUser,
+        user: authUser,
         logout: authLogout,
         login: authLogin
     } = useWeb3Auth();
 
-    const loadBlockchainData = async () => {
+    const [account, setAccount] = useState(null);
+    const [signer, setSigner] = useState(null);
+    const [readProvider, setReadProvider] = useState(null);
+
+    const [contracts, setContracts] = useState({
+        userRegistry: null,
+        medicalRecords: null,
+        appointmentSystem: null
+    });
+
+    const [userRole, setUserRole] = useState(ROLES.NONE);
+    const [isLoading, setIsLoading] = useState(false);
+    const [error, setError] = useState(null);
+
+    const initializedRef = useRef(false);
+
+    const RPC_URL = import.meta.env.VITE_RPC_URL || "http://127.0.0.1:8545";
+
+    /* -----------------------------
+        INIT BLOCKCHAIN ONCE ONLY
+    ------------------------------*/
+    const initBlockchain = useCallback(async () => {
+        if (!web3authProvider || initializedRef.current) return;
+
         try {
-            if (!web3authProvider) {
-                // If no provider, we can't load write-contracts.
-                // We could load read-only if we wanted, but for now just stop loading.
-                setIsLoading(false);
-                return;
-            }
+            setIsLoading(true);
+            initializedRef.current = true;
 
-            console.log("🔄 Connecting to Blockchain...");
+            console.log("🔄 Initializing blockchain layer...");
 
-            // 1. Setup Static Provider (Read-Only) — connects to local Hardhat node
-            const staticProvider = new ethers.JsonRpcProvider(RPC_URL);
-
-            // 2. Setup Web3 Provider & Signer from Web3Auth (for signing meta-txs only)
             const browserProvider = new ethers.BrowserProvider(web3authProvider);
             const ethersSigner = await browserProvider.getSigner();
             const address = await ethersSigner.getAddress();
 
-            console.log("✅ Wallet Connected (Web3Context):", address);
+            const staticProvider = new ethers.JsonRpcProvider(RPC_URL);
 
             setAccount(address);
             setWalletHeader(address);
-            setProvider(staticProvider);
             setSigner(ethersSigner);
+            setReadProvider(staticProvider);
 
-            // 3. Initialize Contracts with READ-ONLY provider
-            //    Write operations go through sendGaslessTransaction() which only needs
-            //    contract.target and contract.interface — no signer required on the contract.
-            const safeContract = (addr, abi, providerOrSigner) => {
-                 if(!addr) return null;
-                 return new ethers.Contract(addr, abi, providerOrSigner);
+            const makeContract = (addr, abi, providerOrSigner) =>
+                addr ? new ethers.Contract(addr, abi.abi, providerOrSigner) : null;
+
+            const contractsObj = {
+                userRegistry: makeContract(CONTRACT_ADDRESSES.USER_REGISTRY, UserRegistryABI, staticProvider),
+                medicalRecords: makeContract(CONTRACT_ADDRESSES.MEDICAL_RECORDS, MedicalRecordsABI, staticProvider),
+                appointmentSystem: makeContract(CONTRACT_ADDRESSES.APPOINTMENT_SYSTEM, AppointmentSystemABI, staticProvider)
             };
 
-            const userRegistryContract = safeContract(CONTRACT_ADDRESSES.USER_REGISTRY, UserRegistryABI.abi, staticProvider);
-            const medicalRecordsContract = safeContract(CONTRACT_ADDRESSES.MEDICAL_RECORDS, MedicalRecordsABI.abi, staticProvider);
-            const appointmentSystemContract = safeContract(CONTRACT_ADDRESSES.APPOINTMENT_SYSTEM, AppointmentSystemABI.abi, staticProvider);
+            setContracts(contractsObj);
 
-            setUserRegistry(userRegistryContract);
-            setMedicalRecords(medicalRecordsContract);
-            setAppointmentSystem(appointmentSystemContract);
+            const savedRole = normalizeUserRole(localStorage.getItem('userRole'));
+            setUserRole(savedRole);
 
-            return { userRegistry: userRegistryContract, medicalRecords: medicalRecordsContract, appointmentSystem: appointmentSystemContract, signer: ethersSigner };
+            console.log("✅ Blockchain initialized:", address);
 
         } catch (err) {
-            console.error("❌ Blockchain Load Error:", err);
+            console.error("❌ Blockchain init failed:", err);
             setError(err.message);
+            initializedRef.current = false;
         } finally {
             setIsLoading(false);
         }
-    };
+    }, [web3authProvider]);
 
+    /* -----------------------------
+        RESET WHEN LOGOUT
+    ------------------------------*/
     useEffect(() => {
-        const sync = async () => {
-            // If Web3Auth is still loading, wait
-            if (authLoading) {
-                 return;
-            }
+        if (!isAuthenticated) {
+            initializedRef.current = false;
+            setAccount(null);
+            setSigner(null);
+            setContracts({
+                userRegistry: null,
+                medicalRecords: null,
+                appointmentSystem: null
+            });
+        }
+    }, [isAuthenticated]);
 
-            if (loggedIn) {
-                const savedRole = localStorage.getItem('userRole');
-                const roleId = savedRole ? parseInt(savedRole) : (ROLES.GUEST || 0);
-                
-                // Only load if not already loaded or address changed
-                if(!account || account !== walletAddress) {
-                    await loadBlockchainData();
-                }
-                
-                setUserRole(roleId);
-                // ... rest of user info setter
-            } else {
-                 // Not logged in, stop loading
-                 setIsLoading(false);
-            }
-        };
-        sync();
-    }, [loggedIn, authLoading, walletAddress]);
+    /* -----------------------------
+        SINGLE CONTROLLED SYNC
+    ------------------------------*/
+    useEffect(() => {
+        if (authLoading) return;
+        if (!isAuthenticated) return;
 
-    const ensureConnection = async () => {
-        if (medicalRecords && signer) return { medicalRecords, signer };
-        return await loadBlockchainData();
-    };
+        if (web3authProvider) {
+            initBlockchain();
+        } else if (walletAddress) {
+            setAccount(walletAddress);
+            setWalletHeader(walletAddress);
+        }
 
+        const role = normalizeUserRole(localStorage.getItem('userRole'));
+        setUserRole(role);
+
+    }, [isAuthenticated, authLoading, walletAddress, web3authProvider, initBlockchain]);
+
+    /* -----------------------------
+        SAFE CONNECTION CHECK
+    ------------------------------*/
+    const ensureConnection = useCallback(async () => {
+        if (contracts.medicalRecords && signer) {
+            return { ...contracts, signer };
+        }
+        await initBlockchain();
+        return { ...contracts, signer };
+    }, [contracts, signer, initBlockchain]);
+
+    /* -----------------------------
+        PROVIDER VALUE
+    ------------------------------*/
     return (
         <Web3Context.Provider value={{
             account,
-            provider,
-            web3authProvider,
             signer,
-            userRegistry,
-            medicalRecords,
-            appointmentSystem,
+            provider: readProvider,
+            web3authProvider,
+
+            ...contracts,
+
             userRole,
-            userInfo,
-            isLoading,
-            isLoggingIn: authLoading, // Pass authLoading as isLoggingIn
-            loadingStage,
+            userInfo: authUser,
+
+            isLoading: isLoading || authLoading,
+            isLoggingIn: ['connecting', 'syncing'].includes(authState),
+            // isReady: true only once auth has completed AND account is resolved
+            isReady: authState === 'authenticated' && !!account,
+            isInitializing: authState === 'initializing',
+            authState,
             error,
+
             connectWallet: authLogin,
             disconnectWallet: authLogout,
+
             ensureConnection,
-            loadBlockchainData
+            initBlockchain
         }}>
             {children}
         </Web3Context.Provider>
     );
 };
 
-export const useWeb3 = () => useContext(Web3Context);
+export const useWeb3 = () => {
+    const ctx = useContext(Web3Context);
+    // Return the safe fallback if this hook is called outside the provider
+    // (can happen during HMR, SSR, or incorrect tree structure).
+    if (ctx === null || ctx === undefined) {
+        return WEB3_FALLBACK;
+    }
+    return ctx;
+};

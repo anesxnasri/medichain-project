@@ -7,13 +7,14 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { UserRole, UserStatus } from '@prisma/client';
+import { UserRole, UserStatus, ClaimStatus } from '@prisma/client';
+import * as crypto from 'crypto';
 
 @Injectable()
 export class PatientsService {
   private readonly logger = new Logger(PatientsService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService) { }
 
   async invitePatient(
     email: string,
@@ -108,7 +109,15 @@ export class PatientsService {
   }
 
   async getAppointments(userId: string) {
-    // First find user to get walletAddress (Appointments are currently linked via wallet)
+    const profile = await this.prisma.patientProfile.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+
+    if (!profile) {
+      return { upcoming: [], history: [] };
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { walletAddress: true },
@@ -119,7 +128,7 @@ export class PatientsService {
     }
 
     const appointments = await this.prisma.appointment.findMany({
-      where: { patientId: user.walletAddress },
+      where: { patientProfileId: profile.id },
       include: {
         doctor: {
           select: {
@@ -139,8 +148,17 @@ export class PatientsService {
   }
 
   async getRecords(userId: string) {
+    const profile = await this.prisma.patientProfile.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+
+    if (!profile) {
+      return [];
+    }
+
     return this.prisma.recordMetadata.findMany({
-      where: { patientId: userId },
+      where: { patientProfileId: profile.id },
       include: {
         doctor: {
           select: {
@@ -192,11 +210,181 @@ export class PatientsService {
 
     // 3. Flatten for UI
     return profiles.map((p) => ({
-      id: p.id,
-      patientName: p.user.name,
+      id: p.userId,
+      patientName: p.user?.name || 'Unclaimed Patient',
       doctorName: p.primaryDoctor?.name || 'Unassigned',
-      status: p.user.status,
-      phone: p.user.phone,
+      status: p.user?.status || 'UNCLAIMED',
+      phone: p.user?.phone || 'N/A',
+      claimStatus: p.claimStatus,
     }));
+  }
+
+  async createPatientProfile(data: {
+    primaryDoctorId: string;
+    bloodType?: string;
+    allergies?: string;
+    emergencyContact?: string;
+  }) {
+    this.logger.log(`Creating unclaimed patient profile for doctor ${data.primaryDoctorId}`);
+
+    // 1. Generate unique claimCode (8 chars hex)
+    let claimCode = '';
+    let isUnique = false;
+    while (!isUnique) {
+      claimCode = crypto.randomBytes(4).toString('hex').toUpperCase();
+      const existing = await this.prisma.patientProfile.findFirst({
+        where: { claimCode },
+      });
+      if (!existing) isUnique = true;
+    }
+
+    // 2. Generate masterKey (AES-256)
+    const masterKey = crypto.randomBytes(32).toString('hex');
+
+    // 3. Encrypt masterKey using system secret
+    const systemSecret = process.env.SYSTEM_SECRET || 'medichain-default-secret-change-me-12345';
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv(
+      'aes-256-gcm',
+      crypto.scryptSync(systemSecret, 'salt-v1', 32),
+      iv,
+    );
+    const encryptedKey = Buffer.concat([
+      cipher.update(masterKey, 'utf8'),
+      cipher.final(),
+    ]);
+    const tag = cipher.getAuthTag();
+
+    const masterKeyEncrypted = JSON.stringify({
+      iv: iv.toString('hex'),
+      content: encryptedKey.toString('hex'),
+      tag: tag.toString('hex'),
+    });
+
+    // 4. Create Profile
+    return this.prisma.patientProfile.create({
+      data: {
+        primaryDoctorId: data.primaryDoctorId,
+        bloodType: data.bloodType,
+        allergies: data.allergies,
+        emergencyContact: data.emergencyContact,
+        claimStatus: ClaimStatus.UNCLAIMED,
+        claimCode,
+        masterKeyEncrypted,
+        userId: null, // Explicitly null for unclaimed
+      },
+    });
+  }
+
+  async claimPatientAccount(
+    claimCode: string,
+    userCredentials: {
+      email: string;
+      fullName: string;
+      password?: string;
+      walletAddress?: string;
+      publicKey?: string;
+    },
+  ) {
+    this.logger.log(`Processing claim for code ${claimCode}`);
+
+    // 1. Find profile
+    const profile = await this.prisma.patientProfile.findUnique({
+      where: { claimCode },
+      include: { primaryDoctor: true },
+    });
+
+    if (!profile) {
+      throw new NotFoundException('Invalid or already used claim code');
+    }
+
+    if (profile.claimStatus !== ClaimStatus.UNCLAIMED) {
+      throw new BadRequestException('This profile has already been claimed');
+    }
+
+    // 2. Decrypt masterKey using system secret (Backend ownership → Personal ownership)
+    const systemSecret = process.env.SYSTEM_SECRET || 'medichain-default-secret-change-me-12345';
+    let rawMasterKey: string;
+
+    if (!profile.masterKeyEncrypted) {
+      throw new InternalServerErrorException('Missing cryptographic keys for this profile');
+    }
+
+    try {
+      const encryptedData = JSON.parse(profile.masterKeyEncrypted);
+      const decipher = crypto.createDecipheriv(
+        'aes-256-gcm',
+        crypto.scryptSync(systemSecret, 'salt-v1', 32),
+        Buffer.from(encryptedData.iv, 'hex'),
+      );
+      decipher.setAuthTag(Buffer.from(encryptedData.tag, 'hex'));
+      rawMasterKey = Buffer.concat([
+        decipher.update(Buffer.from(encryptedData.content, 'hex')),
+        decipher.final(),
+      ]).toString('utf8');
+    } catch (err) {
+      this.logger.error('Failed to decrypt master key during claim:', err);
+      throw new InternalServerErrorException('Key restoration failed');
+    }
+
+    // 3. User account management (Prevent email collision)
+    const existingUser = await this.prisma.user.findUnique({
+      where: { email: userCredentials.email.toLowerCase() },
+    });
+    if (existingUser) {
+      throw new ConflictException('A user with this email already exists');
+    }
+
+    // 4. Re-encrypt for user using their secret (password or public key point)
+    // In this MVP, we use the provided password/secret to re-encrypt
+    const userSecret =
+      userCredentials.password || userCredentials.publicKey || claimCode;
+    const userIv = crypto.randomBytes(12);
+    const userCipher = crypto.createCipheriv(
+      'aes-256-gcm',
+      crypto.scryptSync(userSecret, 'user-salt', 32),
+      userIv,
+    );
+    const reEncrypted = Buffer.concat([
+      userCipher.update(rawMasterKey, 'utf8'),
+      userCipher.final(),
+    ]);
+    const userTag = userCipher.getAuthTag();
+
+    const finalMasterKey = JSON.stringify({
+      iv: userIv.toString('hex'),
+      content: reEncrypted.toString('hex'),
+      tag: userTag.toString('hex'),
+    });
+
+    return await this.prisma.$transaction(async (tx) => {
+      // 5. Create User
+      const user = await tx.user.create({
+        data: {
+          email: userCredentials.email.toLowerCase(),
+          name: userCredentials.fullName,
+          walletAddress: userCredentials.walletAddress?.toLowerCase(),
+          role: UserRole.PATIENT,
+          status: UserStatus.ACTIVE,
+          masterKey: finalMasterKey, // Canonical AES master key (encrypted for user)
+          publicKey: userCredentials.publicKey,
+          isClaimed: true,
+          primaryHospitalId: (profile as any).primaryDoctor?.hospitalId || null,
+        },
+      });
+
+      // 6. Link Profile and Invalidate Code
+      await tx.patientProfile.update({
+        where: { id: profile.id },
+        data: {
+          userId: user.id,
+          claimStatus: ClaimStatus.CLAIMED,
+          claimCode: null, // One-time use
+        },
+      });
+
+      this.logger.log(`Profile ${profile.id} successfully claimed by ${user.id}`);
+      return user;
+    });
   }
 }

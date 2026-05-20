@@ -301,15 +301,15 @@ const HospitalAdminDashboard = () => {
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100">
-                                    {doctors.map((doctor) => (
+                                    {(doctors || []).map((doctor) => (
                                         <tr key={doctor.id} className="hover:bg-slate-50/50 transition-colors">
                                             <td className="px-6 py-5">
                                                 <div className="flex items-center gap-3">
                                                     <div className="w-10 h-10 bg-indigo-100 text-indigo-600 rounded-xl flex items-center justify-center font-bold">
-                                                        {doctor.name.charAt(0)}
+                                                        {(doctor.name || 'D').charAt(0)}
                                                     </div>
                                                     <div>
-                                                        <p className="font-bold text-slate-900">{doctor.name}</p>
+                                                        <p className="font-bold text-slate-900">{doctor.name || 'Unknown'}</p>
                                                         <p className="text-xs text-slate-500 flex items-center gap-1">
                                                             <Mail size={12} />
                                                             {doctor.email}
@@ -319,7 +319,7 @@ const HospitalAdminDashboard = () => {
                                             </td>
                                             <td className="px-6 py-5">
                                                 <span className="px-3 py-1 bg-slate-100 text-slate-600 rounded-full text-xs font-bold">
-                                                    {doctor.specialization}
+                                                    {doctor.specialization || 'General'}
                                                 </span>
                                             </td>
                                             <td className="px-6 py-5">
@@ -336,8 +336,8 @@ const HospitalAdminDashboard = () => {
                                             </td>
                                             <td className="px-6 py-5">
                                                 <div className="flex items-center gap-1.5">
-                                                    <div className={`w-2 h-2 rounded-full ${doctor.status === 'ACTIVE' ? 'bg-emerald-500' : 'bg-orange-400'}`}></div>
-                                                    <span className={`text-sm font-bold ${doctor.status === 'ACTIVE' ? 'text-emerald-700' : 'text-orange-700'}`}>
+                                                    <div className={`w-2 h-2 rounded-full ${(doctor.status || '').toUpperCase() === 'ACTIVE' ? 'bg-emerald-500' : 'bg-orange-400'}`}></div>
+                                                    <span className={`text-sm font-bold ${(doctor.status || '').toUpperCase() === 'ACTIVE' ? 'text-emerald-700' : 'text-orange-700'}`}>
                                                         {doctor.status}
                                                     </span>
                                                 </div>

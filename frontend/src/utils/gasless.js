@@ -47,10 +47,10 @@ export const sendGaslessTransaction = async (
 
         const from = await signer.getAddress();
 
-        // Get chainId from the signer's provider (matches network the contracts are deployed on)
-        const network = await signer.provider.getNetwork();
-        const chainId = Number(network.chainId);
-        console.log("[GaslessHandler] Using chainId:", chainId);
+        // Get chainId from our environment (always 31337 locally) so the signature matches Hardhat
+        // regardless of what network Web3Auth's UI is connected to.
+        const chainId = Number(import.meta.env.VITE_LOCAL_CHAIN_ID || "0x7a69");
+        console.log("[GaslessHandler] Using chainId for signature:", chainId);
 
 
         // 1. Initialize Forwarder Contract
@@ -65,7 +65,7 @@ export const sendGaslessTransaction = async (
 
         // 4. Construct Request
         // gas limit: we provide a generous default or estimate
-        const gas = 500000n; 
+        const gas = 500000n;
         const deadline = Math.floor(Date.now() / 1000) + 3600; // 1 hour from now
 
         const request = {
@@ -103,9 +103,9 @@ export const sendGaslessTransaction = async (
 
         // 6. Submit to Backend Relayer
         const relayerUrl = `${import.meta.env.VITE_API_URL}/relayer/forward`;
-        
+
         console.log("[GaslessHandler] Submitting to relayer...", relayerUrl);
-        
+
         // Ethers v6 BigInts need to be converted to strings for JSON
         const payload = {
             from: request.from,

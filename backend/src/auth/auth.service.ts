@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { BlockchainService } from '../blockchain/blockchain.service';
-import { SyncStatus, UserRole, UserStatus } from '@prisma/client';
+import { SyncStatus, UserRole, UserStatus, ClaimStatus } from '@prisma/client';
 import { JwtService } from '@nestjs/jwt';
 import { ethers } from 'ethers';
 import * as crypto from 'crypto';
@@ -31,6 +31,70 @@ export class AuthService {
       walletAddress: user.walletAddress, // Always include the linked wallet if it exists
     };
     return this.jwtService.sign(payload);
+  }
+
+  /**
+   * Generates a one-time nonce for SIWE login.
+   */
+  async generateNonce(): Promise<{ nonce: string }> {
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
+
+    await this.prisma.nonce.create({
+      data: {
+        nonce,
+        expiresAt,
+      },
+    });
+
+    return { nonce };
+  }
+
+  /**
+   * Verifies the signature from the frontend based on the given nonce.
+   */
+  async verifyWalletSignature(walletAddress: string, signature: string, nonce: string) {
+    const normalizedWalletAddress = walletAddress.toLowerCase();
+
+    // 1. Fetch nonce from db
+    const nonceRecord = await this.prisma.nonce.findUnique({
+      where: { nonce },
+    });
+
+    // 2. Validate nonce
+    if (!nonceRecord) {
+      throw new BadRequestException('Invalid nonce');
+    }
+    if (nonceRecord.used) {
+      throw new BadRequestException('Nonce already used');
+    }
+    if (nonceRecord.expiresAt < new Date()) {
+      throw new BadRequestException('Nonce expired');
+    }
+
+    // 3. Rebuild message
+    const message = `Sign this message to authenticate. Nonce: ${nonce}`;
+
+    // 4. Verify signature
+    let recoveredAddress: string;
+    try {
+      recoveredAddress = ethers.verifyMessage(message, signature);
+    } catch (e) {
+      throw new BadRequestException('Signature verification failed');
+    }
+
+    if (recoveredAddress.toLowerCase() !== normalizedWalletAddress) {
+      throw new BadRequestException('Invalid signature');
+    }
+
+    // 5. Mark nonce as used
+    await this.prisma.nonce.update({
+      where: { nonce },
+      data: { used: true, walletAddress: normalizedWalletAddress },
+    });
+
+    // Valid
+    return true;
   }
 
   /**
@@ -261,6 +325,35 @@ export class AuthService {
     return user;
   }
 
+  async validateWalletSession(walletAddress: string) {
+    const normalizedWallet = walletAddress.toLowerCase();
+    this.logger.log(`[Wallet Validate] wallet=${normalizedWallet}`);
+
+    let user = await this.prisma.user.findFirst({
+      where: {
+        walletAddress: { equals: normalizedWallet, mode: 'insensitive' },
+      },
+      include: { hospital: true },
+    });
+
+    if (!user) {
+      const fallbackEmail = `${normalizedWallet.slice(2, 10)}@guest.medichain.local`;
+      user = await this.prisma.user.create({
+        data: {
+          email: fallbackEmail,
+          walletAddress: normalizedWallet,
+          role: UserRole.GUEST,
+          status: UserStatus.PENDING_APPROVAL,
+          name: normalizedWallet,
+        },
+        include: { hospital: true },
+      });
+      this.logger.warn(`[Wallet Validate] Created fallback guest for wallet=${normalizedWallet}`);
+    }
+
+    return user;
+  }
+
   async validateUser(email: string, walletAddress: string, signature: string, nonce: string) {
     this.logger.log(`Validating user: ${email} with wallet: ${walletAddress}`);
 
@@ -414,10 +507,86 @@ export class AuthService {
 
   async updatePublicKey(userId: string, publicKey: string) {
     if (!userId) throw new BadRequestException('User ID required');
+    // FIX 2: Write to both masterKey (canonical) and publicKey (legacy)
     return this.prisma.user.update({
       where: { id: userId },
-      data: { publicKey },
+      data: { masterKey: publicKey, publicKey },
     });
+  }
+
+  /**
+   * FIX 2: Securely get patient AES master key.
+   * Logic: 
+   * - If requester is the patient himself -> ALLOW
+   * - If requester is the primary doctor -> ALLOW
+   * - If patient is UNCLAIMED -> Doctor access is IMPLICIT
+   * - Otherwise -> FORBIDDEN
+   */
+  async getPatientMasterKey(requesterId: string, patientProfileId: string): Promise<string | null> {
+    // 1. Resolve patient profile by canonical identifier.
+    const profile = await this.prisma.patientProfile.findUnique({
+      where: { id: patientProfileId },
+    });
+
+    if (!profile) throw new NotFoundException('Patient profile not found');
+
+    const patientLinkedUserId = profile.userId;
+
+    // 2. Authorization Check
+    const isSelf = patientLinkedUserId && requesterId === patientLinkedUserId;
+    const doctor = await this.prisma.doctor.findUnique({
+      where: { userId: requesterId },
+    });
+
+    const isPrimaryDoctor = doctor && profile.primaryDoctorId === doctor.id;
+
+    if (!isSelf && !isPrimaryDoctor) {
+      // For UNCLAIMED patients, we allow any authenticated doctor in the system 
+      // as part of the custodial model (Emergency/Admission context)
+      if (profile.claimStatus === ClaimStatus.UNCLAIMED && doctor) {
+        this.logger.log(`Granting implicit SYSTEM access for unclaimed patient ${profile.id} to doctor ${doctor.id}`);
+      } else {
+        throw new ForbiddenException('Unauthorized access to patient cryptographic data.');
+      }
+    }
+
+    // 3. Retrieval - Unclaimed (Escrowed) vs Claimed (User-Owned)
+    if (profile.claimStatus === ClaimStatus.UNCLAIMED) {
+      if (!profile.masterKeyEncrypted) return null;
+
+      try {
+        const systemSecret = process.env.SYSTEM_SECRET || 'medichain-default-secret-change-me-12345';
+        const encryptedData = JSON.parse(profile.masterKeyEncrypted);
+        const decipher = crypto.createDecipheriv(
+          'aes-256-gcm',
+          crypto.scryptSync(systemSecret, 'salt-v1', 32),
+          Buffer.from(encryptedData.iv, 'hex'),
+        );
+        decipher.setAuthTag(Buffer.from(encryptedData.tag, 'hex'));
+
+        const rawKey = Buffer.concat([
+          decipher.update(Buffer.from(encryptedData.content, 'hex')),
+          decipher.final(),
+        ]).toString('utf8');
+
+        return rawKey;
+      } catch (err) {
+        this.logger.error('Failed to decrypt escrowed master key:', err);
+        return null;
+      }
+    }
+
+    // 4. Claimed Path (Traditional)
+    if (!patientLinkedUserId) {
+      return null;
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: patientLinkedUserId },
+      select: { masterKey: true, publicKey: true },
+    });
+
+    return user?.masterKey || user?.publicKey || null;
   }
 
   async ensureUserOnChain(userId: string) {
@@ -542,27 +711,36 @@ export class AuthService {
     };
   }
 
-  async getPatientPublicKey(doctorUserId: string, patientUserId: string) {
+  async getPatientPublicKey(doctorUserId: string, patientProfileId: string) {
     const doctor = await this.prisma.doctor.findUnique({
       where: { userId: doctorUserId },
     });
     if (!doctor) throw new ForbiddenException('Unauthorized');
 
-    const patient = await this.prisma.patientProfile.findUnique({
-      where: { userId: patientUserId },
+    const profile = await this.prisma.patientProfile.findUnique({
+      where: { id: patientProfileId },
       include: {
-        user: { select: { id: true, publicKey: true, walletAddress: true } },
+        user: { select: { id: true, masterKey: true, publicKey: true, walletAddress: true } },
       },
     });
 
-    if (!patient) throw new NotFoundException('Patient not found');
-    if (patient.primaryDoctorId !== doctor.id)
+    if (!profile) throw new NotFoundException('Patient not found');
+
+    // Implicit access for unclaimed, check primary for claimed
+    if (profile.claimStatus !== ClaimStatus.UNCLAIMED && profile.primaryDoctorId !== doctor.id) {
       throw new ForbiddenException('Not assigned');
+    }
+
+    // Resolve key (escrowed vs user)
+    const resolvedKey = await this.getPatientMasterKey(doctorUserId, profile.id);
 
     return {
-      userId: patient.user.id,
-      publicKey: patient.user.publicKey,
-      walletAddress: patient.user.walletAddress,
+      userId: profile.userId || undefined,
+      profileId: profile.id,
+      publicKey: resolvedKey,   // kept for frontend backward compat
+      masterKey: resolvedKey,   // new canonical field name
+      walletAddress: profile.user?.walletAddress || null,
+      claimStatus: profile.claimStatus,
     };
   }
 

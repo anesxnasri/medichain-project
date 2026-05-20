@@ -17,22 +17,15 @@ const MedicalRecordCard = ({
     const [error, setError] = useState(null);
 
     const handleDecrypt = async () => {
-        if (!userPrivateKey) {
-            setError("Decryption Key Missing. Please reconnect your wallet.");
-            return;
-        }
-
         try {
             setStatus('FETCHING');
             setError(null);
 
-            // 1. Fetch Encrypted Envelope from IPFS
             const envelope = await fetchFromIPFS(ipfsCid);
 
             setStatus('DECRYPTING');
 
-            // 2. Decrypt Content locally
-            const sensitiveData = await decryptRecord(envelope, userPrivateKey);
+            const sensitiveData = await decryptRecord(envelope);
 
             setDecryptedData({
                 ...sensitiveData,
@@ -42,7 +35,7 @@ const MedicalRecordCard = ({
             setStatus('VISIBLE');
         } catch (err) {
             console.error("Decryption failed:", err);
-            setError(err.message || "Failed to decrypt record. Access Denied or Invalid Key.");
+            setError(err.message || "Failed to decrypt record. Access Denied.");
             setStatus('ERROR');
         }
     };

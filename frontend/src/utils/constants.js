@@ -1,16 +1,7 @@
 import { ethers } from 'ethers';
 import contractAddresses from '../contract-addresses.json';
 
-export const ROLES = {
-    NONE: 0,
-    SUPER_ADMIN: 1,
-    HOSPITAL_ADMIN: 2,
-    DOCTOR: 3,
-    PATIENT: 4,
-    IOT_DEVICE: 5,
-    ASSISTANT: 6,
-    GUEST: 7
-};
+export { ROLES } from '../shared/constants/roles';
 
 export const ROLE_NAMES = {
     0: 'None',

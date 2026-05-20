@@ -19,9 +19,9 @@ export class AppointmentsController {
 
   // 0. Doctor creates instant walk-in consultation
   @Post('walk-in')
-  async createWalkIn(@Request() req: any, @Body() body: { patientId: string }) {
+  async createWalkIn(@Request() req: any, @Body() body: { patientProfileId: string }) {
     const doctorWallet = req.user?.walletAddress;
-    return this.appointmentsService.createWalkIn(doctorWallet, body.patientId);
+    return this.appointmentsService.createWalkIn(doctorWallet, body.patientProfileId);
   }
 
   // 1. Doctor requests follow-up
@@ -30,7 +30,7 @@ export class AppointmentsController {
     @Request() req: any,
     @Body()
     body: {
-      patientId: string;
+      patientProfileId: string;
       suggestedDate: string;
       priority?: string;
       timeframe?: string;
@@ -42,7 +42,7 @@ export class AppointmentsController {
 
     return this.appointmentsService.requestFollowUp(
       doctorWallet,
-      body.patientId,
+      body.patientProfileId,
       body.suggestedDate,
       body.notes,
       body.priority,
@@ -94,12 +94,13 @@ export class AppointmentsController {
         body.appointment_date,
       );
     } catch (err) {
+      const error = err as { message?: string; status?: number };
       console.error(
         '[Schedule] Validation or Finalization failed:',
-        err.message,
+        error.message ?? String(err),
       );
       // Re-throw Nest exceptions so they return correct status (e.g., 404)
-      if (err.status) throw err;
+      if (error.status) throw err;
       throw new InternalServerErrorException(
         'Server Error during appointment scheduling',
       );
@@ -124,14 +125,15 @@ export class AppointmentsController {
     );
   }
 
-  // 6. General query: GET /appointments?patientId=...&status=...&doctorId=...
+  // 6. General query: GET /appointments?patientProfileId=...&status=...&doctorId=...
   @Get()
   async findAll(
-    @Query('patientId') patientId?: string,
+    @Query() query: Record<string, string | undefined>,
+    @Query('patientProfileId') patientProfileId?: string,
     @Query('status') status?: string,
     @Query('doctorId') doctorId?: string,
   ) {
-    return this.appointmentsService.findAll(patientId, status, doctorId);
+    return this.appointmentsService.findAll(patientProfileId, status, doctorId);
   }
 
   // 7. Get appointment by ID

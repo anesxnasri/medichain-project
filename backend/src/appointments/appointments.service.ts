@@ -12,16 +12,21 @@ import {
   TaskStatus,
 } from '@prisma/client';
 
+import { IdentityResolverService } from '../auth/identity-resolver.service';
+
 @Injectable()
 export class AppointmentsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private identityResolver: IdentityResolverService,
+  ) { }
 
   // 0. General findAll with optional filters
-  async findAll(patientId?: string, status?: string, doctorId?: string) {
+  async findAll(patientProfileId?: string, status?: string, doctorId?: string) {
     const where: any = {};
 
-    if (patientId) {
-      where.patientId = patientId;
+    if (patientProfileId) {
+      where.patientProfileId = patientProfileId;
     }
 
     if (status) {
@@ -35,14 +40,7 @@ export class AppointmentsService {
     return this.prisma.appointment.findMany({
       where,
       include: {
-        patient: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            walletAddress: true,
-          },
-        },
+        patientProfile: { include: { user: true } },
         doctor: {
           select: {
             id: true,
@@ -55,19 +53,15 @@ export class AppointmentsService {
     });
   }
   // Walk-in: Doctor creates instant consultation (no appointment needed)
-  async createWalkIn(doctorWallet: string, patientId: string) {
+  async createWalkIn(doctorWallet: string, patientProfileId: string) {
     if (!doctorWallet) {
-      throw new BadRequestException(
-        'Doctor identity (wallet) is missing from session',
-      );
-    }
-    if (!patientId) {
-      throw new BadRequestException('Patient ID is required');
+      throw new BadRequestException('Doctor identity (wallet) is missing from session');
     }
 
-    // Resolve doctor
+    // Resolve doctor identity
+    const doctorUserId = await this.identityResolver.resolveUserIdentity(doctorWallet);
     const doctor = await this.prisma.user.findUnique({
-      where: { walletAddress: doctorWallet },
+      where: { id: doctorUserId || undefined },
       include: { doctorProfile: true },
     });
 
@@ -75,29 +69,19 @@ export class AppointmentsService {
       throw new ForbiddenException('Only doctors can create walk-in sessions');
     }
 
-    // Verify patient exists (patientId can be a walletAddress or userId)
-    let patient = await this.prisma.user.findUnique({
-      where: { walletAddress: patientId },
+    const patientProfile = await this.prisma.patientProfile.findUnique({
+      where: { id: patientProfileId },
     });
-    if (!patient) {
-      patient = await this.prisma.user.findUnique({
-        where: { id: patientId },
-      });
-    }
-    if (!patient) {
-      throw new NotFoundException('Patient not found');
-    }
 
-    // Use the patient's walletAddress for the appointment relation (schema expects walletAddress)
-    const patientWallet = patient.walletAddress;
-    if (!patientWallet) {
-      throw new BadRequestException('Patient has no wallet address linked');
+    if (!patientProfile) {
+      throw new NotFoundException('Patient profile not found');
     }
 
     const appointment = await this.prisma.appointment.create({
       data: {
-        patientId: patientWallet,
+        patientProfileId: patientProfile.id,
         doctorId: doctor.doctorProfile.id,
+        doctorUserId: doctor.id, // NEW tracking field
         status: AppointmentStatus.CONFIRMED,
         requestedDate: new Date(),
         scheduledDate: new Date(),
@@ -114,16 +98,21 @@ export class AppointmentsService {
 
   // 1. requestFollowUp (Doctor)
   async requestFollowUp(
-    doctorId: string,
-    patientId: string,
+    doctorIdInput: string,
+    patientProfileId: string,
     suggestedDate: string,
     notes?: string,
     priority?: string,
     timeframe?: string,
   ) {
-    // Verify doctor exists and is a doctor
+    // 1. Resolve Identities
+    const doctorUserId = await this.identityResolver.resolveUserIdentity(doctorIdInput);
+    if (!doctorUserId) {
+      throw new NotFoundException('Doctor identity could not be resolved');
+    }
+
     const doctor = await this.prisma.user.findUnique({
-      where: { walletAddress: doctorId },
+      where: { id: doctorUserId },
       include: { doctorProfile: true },
     });
 
@@ -131,23 +120,22 @@ export class AppointmentsService {
       throw new ForbiddenException('Only doctors can request follow-ups');
     }
 
-    // Verify patient exists
-    const patient = await this.prisma.user.findUnique({
-      where: { walletAddress: patientId },
+    const patientProfile = await this.prisma.patientProfile.findUnique({
+      where: { id: patientProfileId },
     });
 
-    if (!patient) {
-      throw new NotFoundException('Patient not found');
+    if (!patientProfile) {
+      throw new NotFoundException('Patient profile not found');
     }
 
     const doctorProfileId = doctor.doctorProfile.id;
 
     // Create appt & tasks in transaction
     return this.prisma.$transaction(async (tx) => {
-      // 1. Create Appointment
+      // 1. Create appointment bound to canonical patientProfileId.
       const appointment = await tx.appointment.create({
         data: {
-          patientId,
+          patientProfileId: patientProfile.id,
           doctorId: doctorProfileId,
           requestedDate: new Date(suggestedDate),
           status: AppointmentStatus.PENDING_REQUEST,
@@ -167,14 +155,13 @@ export class AppointmentsService {
           type: TaskType.BOOKING_REQUEST,
           description: `Follow-up needed (${priority || 'NORMAL'} priority). Timeframe: ${timeframe || 'TBD'}. Notes: ${notes || 'None'}`,
           status: TaskStatus.PENDING,
-          relatedPatientId: patient.id,
+          relatedPatientProfileId: patientProfile.id,
           assignedAssistantId: la.assistantId,
           appointmentId: appointment.id,
           createdAt: new Date(),
           updatedAt: new Date(),
         }));
 
-        // EXECUTE THE INSERT
         await tx.task.createMany({
           data: taskData,
         });
@@ -185,9 +172,10 @@ export class AppointmentsService {
   }
 
   // 2. getDepartmentTasks (Assistant)
-  async getDepartmentTasks(assistantWallet: string) {
+  async getDepartmentTasks(assistantWalletInput: string) {
+    const assistantUserId = await this.identityResolver.resolveUserIdentity(assistantWalletInput);
     const assistant = await this.prisma.user.findUnique({
-      where: { walletAddress: assistantWallet },
+      where: { id: assistantUserId || undefined },
     });
 
     if (
@@ -221,9 +209,7 @@ export class AppointmentsService {
         },
       },
       include: {
-        patient: {
-          select: { walletAddress: true, role: true, isActive: true }, // Add necessary fields, avoid PII if stored in plain text
-        },
+        patientProfile: { include: { user: true } },
         doctor: {
           select: { name: true, specialization: true },
         },
@@ -234,19 +220,15 @@ export class AppointmentsService {
 
   // 3. scheduleAppointment (Assistant)
   async scheduleAppointment(
-    assistantWallet: string,
+    assistantWalletInput: string,
     appointmentId: string,
     appointmentDate: string,
   ) {
-    const user = await this.prisma.user.findUnique({
-      where: { walletAddress: assistantWallet },
-    });
+    const assistantUserId = await this.identityResolver.resolveUserIdentity(assistantWalletInput);
 
-    const assistant = user
-      ? await this.prisma.assistant.findUnique({
-          where: { userId: user.id },
-        })
-      : null;
+    const assistant = await this.prisma.assistant.findUnique({
+      where: { userId: assistantUserId || undefined },
+    });
 
     if (!assistant)
       throw new NotFoundException(
@@ -270,25 +252,17 @@ export class AppointmentsService {
       });
 
       // 2. Update status of the related Task to DONE
-      if (updatedAppointment.patientId) {
-        const patientUser = await tx.user.findUnique({
-          where: { walletAddress: updatedAppointment.patientId },
-        });
-
-        if (patientUser) {
-          await tx.task.updateMany({
-            where: {
-              assignedAssistantId: assistant.id,
-              relatedPatientId: patientUser.id,
-              type: TaskType.BOOKING_REQUEST,
-              status: TaskStatus.PENDING,
-            },
-            data: {
-              status: TaskStatus.DONE,
-            },
-          });
-        }
-      }
+      await tx.task.updateMany({
+        where: {
+          assignedAssistantId: assistant.id,
+          relatedPatientProfileId: updatedAppointment.patientProfileId,
+          type: TaskType.BOOKING_REQUEST,
+          status: TaskStatus.PENDING,
+        },
+        data: {
+          status: TaskStatus.DONE,
+        },
+      });
 
       return {
         message: 'Appointment scheduled successfully',
@@ -355,9 +329,7 @@ export class AppointmentsService {
         status: AppointmentStatus.SCHEDULED,
       },
       include: {
-        patient: {
-          select: { name: true, email: true },
-        },
+        patientProfile: { include: { user: true } },
         doctor: {
           select: { name: true },
         },
@@ -367,9 +339,10 @@ export class AppointmentsService {
   }
 
   // 6. getMyAppointments (Doctor)
-  async getMyAppointments(doctorWallet: string, status?: AppointmentStatus) {
+  async getMyAppointments(doctorWalletInput: string, status?: AppointmentStatus) {
+    const doctorUserId = await this.identityResolver.resolveUserIdentity(doctorWalletInput);
     const doctor = await this.prisma.user.findUnique({
-      where: { walletAddress: doctorWallet },
+      where: { id: doctorUserId || undefined },
       include: { doctorProfile: true },
     });
 
@@ -383,13 +356,7 @@ export class AppointmentsService {
         ...(status ? { status } : {}),
       },
       include: {
-        patient: {
-          select: {
-            name: true,
-            email: true,
-            walletAddress: true,
-          },
-        },
+        patientProfile: { include: { user: true } },
       },
       orderBy: { scheduledDate: 'asc' },
     });
@@ -400,9 +367,7 @@ export class AppointmentsService {
     const appointment = await this.prisma.appointment.findUnique({
       where: { id },
       include: {
-        patient: {
-          select: { id: true, name: true, walletAddress: true },
-        },
+        patientProfile: { include: { user: true } },
         doctor: {
           select: { name: true, specialization: true },
         },

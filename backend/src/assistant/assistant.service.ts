@@ -46,7 +46,7 @@ export class AssistantService {
 
     if (!assistant) throw new NotFoundException('Assistant not found');
 
-    return this.prisma.task.findMany({
+    const tasks = await this.prisma.task.findMany({
       where: {
         assignedAssistantId: assistant.id,
         status: TaskStatus.PENDING,
@@ -55,15 +55,29 @@ export class AssistantService {
         relatedPatient: {
           select: {
             id: true,
-            name: true,
-            email: true,
-            phone: true,
+            user: {
+              select: {
+                name: true,
+                email: true,
+                phone: true,
+              },
+            },
           },
         },
         appointment: true,
       },
       orderBy: { createdAt: 'desc' },
     });
+
+    return tasks.map(task => ({
+      ...task,
+      relatedPatient: task.relatedPatient ? {
+        id: task.relatedPatient.id,
+        name: task.relatedPatient.user?.name || null,
+        email: task.relatedPatient.user?.email || null,
+        phone: task.relatedPatient.user?.phone || null,
+      } : null,
+    }));
   }
 
   async completeTask(taskId: string) {

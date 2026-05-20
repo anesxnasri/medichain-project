@@ -4,7 +4,7 @@ import { RequestStatus } from '@prisma/client';
 
 @Injectable()
 export class AppointmentRequestsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService) { }
 
   async getPendingRequestsForAssistant(assistantId: string) {
     // 1. Get the assistant's associated doctors
@@ -30,7 +30,11 @@ export class AppointmentRequestsService {
       },
       include: {
         patient: {
-          select: { name: true, email: true, id: true, walletAddress: true },
+          include: {
+            user: {
+              select: { name: true, email: true, id: true, walletAddress: true },
+            },
+          },
         },
         doctor: {
           select: { id: true, name: true, specialization: true },

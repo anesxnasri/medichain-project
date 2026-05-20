@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { hashString } from './constants';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
 
@@ -33,8 +34,10 @@ const serializeBuffers = (obj) => {
 // ─── Public endpoints that do NOT require wallet_address ───
 const PUBLIC_ENDPOINTS = [
     '/auth/validate-session',
+    '/auth/validate-wallet-session',
     '/auth/register-pending',
     '/auth/claim-credentials',
+    '/auth/me'
 ];
 
 const isPublicEndpoint = (url) => {
@@ -45,6 +48,11 @@ const isPublicEndpoint = (url) => {
 // ─── Request Interceptor: Hard Block on missing wallet ───
 api.interceptors.request.use(
     (config) => {
+        // Log all POST requests to start session
+        if (config.url?.includes('/sessions/start') && config.method === 'post') {
+            console.log('[API:INTERCEPTOR] Processing request to /sessions/start');
+        }
+
         // Serialize body if present
         if (config.data) {
             config.data = serializeBuffers(config.data);
@@ -52,6 +60,15 @@ api.interceptors.request.use(
 
         const token = localStorage.getItem('token');
         const walletAddress = localStorage.getItem('wallet_address') || localStorage.getItem('walletAddress');
+
+        if (config.url?.includes('/sessions/start')) {
+            console.log('[API:INTERCEPTOR] Auth check for /sessions/start:', {
+                hasToken: !!token,
+                hasWallet: !!walletAddress,
+                walletValue: walletAddress ? `${walletAddress.substring(0, 10)}...` : 'MISSING',
+                isPublicEndpoint: isPublicEndpoint(config.url),
+            });
+        }
 
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
@@ -69,6 +86,10 @@ api.interceptors.request.use(
                 `Request aborted: wallet_address missing in localStorage for ${config.url}`
             );
             throw cancelError;
+        }
+
+        if (config.url?.includes('/sessions/start')) {
+            console.log('[API:INTERCEPTOR] ✅ Request allowed to proceed for /sessions/start');
         }
 
         return config;
@@ -99,8 +120,10 @@ api.interceptors.response.use(
     }
 );
 
-export const getPatientRecords = async (patientIdHash) => {
+export const getPatientRecords = async (patientProfileId) => {
     try {
+        // patientProfileId is the source of truth; patientIdHash is for blockchain/API compatibility
+        const patientIdHash = hashString(patientProfileId);
         const response = await api.get(`/records/patient/${patientIdHash}`);
         return response.data;
     } catch (error) {
@@ -129,8 +152,10 @@ export const getHospitalStats = async (adminWallet) => {
     }
 };
 
-export const registerPending = async (idHash, fullName, encryptedPrivateKey) => {
+export const registerPending = async (patientProfileId, fullName, encryptedPrivateKey) => {
     try {
+        // patientProfileId is the source of truth; idHash is for blockchain/API compatibility
+        const idHash = hashString(patientProfileId);
         const response = await api.post('/auth/register-pending', {
             idHash,
             fullName,
@@ -143,8 +168,10 @@ export const registerPending = async (idHash, fullName, encryptedPrivateKey) => 
     }
 };
 
-export const getPendingCredentials = async (idHash) => {
+export const getPendingCredentials = async (patientProfileId) => {
     try {
+        // patientProfileId is the source of truth; idHash is for blockchain/API compatibility
+        const idHash = hashString(patientProfileId);
         const response = await api.get(`/auth/claim-credentials/${idHash}`);
         return response.data;
     } catch (error) {

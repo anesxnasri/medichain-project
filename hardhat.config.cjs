@@ -16,7 +16,7 @@ module.exports = {
         hardhat: {
             forking: {
                 url: "https://sepolia.drpc.org",
-                enabled: true,
+                enabled: false,
             }
         },
         sepolia: {

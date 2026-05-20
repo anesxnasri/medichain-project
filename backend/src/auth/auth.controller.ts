@@ -6,20 +6,129 @@ import {
   Param,
   BadRequestException,
   NotFoundException,
+  ForbiddenException,
   Patch,
   Request,
   UseGuards,
   Req,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
+import { PatientsService } from '../patients/patients.service';
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) { }
+  constructor(
+    private readonly authService: AuthService,
+    private readonly patientsService: PatientsService,
+  ) { }
 
-  @Get('users/:userId/public-key')
-  async getPublicKey(@Param('userId') patientUserId: string, @Req() req: any) {
-    return this.authService.getPatientPublicKey(req.user?.id, patientUserId);
+  @Post('claim-account')
+  async claimAccount(
+    @Body()
+    body: {
+      claimCode: string;
+      email: string;
+      fullName: string;
+      password?: string;
+      walletAddress?: string;
+      publicKey?: string;
+    },
+  ) {
+    const user = await this.patientsService.claimPatientAccount(body.claimCode, {
+      email: body.email,
+      fullName: body.fullName,
+      password: body.password,
+      walletAddress: body.walletAddress,
+      publicKey: body.publicKey,
+    });
+
+    // Provide JWT for the newly claimed account
+    const token = await this.authService.generateJwt(user);
+
+    return {
+      message: 'Account claimed successfully',
+      token,
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        walletAddress: user.walletAddress,
+      },
+    };
+  }
+
+  // FIX 2: Secure canonical endpoint — returns masterKey (AES key) with authorization
+  @Get('patient-profiles/:patientProfileId/master-key')
+  async getMasterKey(@Param('patientProfileId') patientProfileId: string, @Req() req: any) {
+    if (!req.user?.id) {
+      throw new ForbiddenException('Authentication required');
+    }
+    const key = await this.authService.getPatientMasterKey(req.user.id, patientProfileId);
+    if (!key) return { masterKey: null, publicKey: null };
+    return { masterKey: key, publicKey: key }; // dual-field for backward compat
+  }
+
+  // LEGACY: kept for backward compatibility — delegates to master-key logic
+  @Get('patient-profiles/:patientProfileId/public-key')
+  async getPublicKey(@Param('patientProfileId') patientProfileId: string, @Req() req: any) {
+    return this.authService.getPatientPublicKey(req.user?.id, patientProfileId);
+  }
+
+  /**
+   * Support for SIWE off-chain login: get a one-time nonce.
+   */
+  @Get('nonce')
+  async getNonce() {
+    return this.authService.generateNonce();
+  }
+
+  /**
+   * Verify signature using the SIWE off-chain strategy.
+   * This is part 2 of the login flow.
+   */
+  @Post('verify')
+  async verifySignature(
+    @Body()
+    body: {
+      walletAddress: string;
+      signature: string;
+      nonce: string;
+      email?: string;
+    },
+  ) {
+    if (!body.walletAddress || !body.signature || !body.nonce) {
+      throw new BadRequestException('walletAddress, signature, and nonce are required');
+    }
+
+    // 1. Verify off-chain signature (this marks nonce as used and verifies the owner)
+    await this.authService.verifyWalletSignature(body.walletAddress, body.signature, body.nonce);
+
+    // 2. We now trust the walletAddress. Fetch the user.
+    // In our model we map walletAddress or create a new user.
+    const user = await this.authService.validateUser(
+      body.email || 'guest@example.com',
+      body.walletAddress,
+      body.signature,
+      body.nonce
+    );
+
+    // 3. Issue JWT
+    const token = await this.authService.generateJwt(user);
+
+    return {
+      message: 'Login successful via SIWE',
+      token,
+      user: {
+        id: user.id,
+        email: user.email,
+        role: user.role,
+        walletAddress: user.walletAddress,
+        name: user.name,
+        publicKey: user.publicKey,
+        status: user.status,
+      },
+    };
   }
 
   /**
@@ -62,7 +171,7 @@ export class AuthController {
         user: {
           id: user.id,
           email: user.email,
-          role: this.authService.mapRoleToNumber(user.role),
+          role: user.role,
           walletAddress: user.walletAddress,
           name: user.name,
           publicKey: user.publicKey,
@@ -85,7 +194,36 @@ export class AuthController {
       user: {
         id: user.id,
         email: user.email,
-        role: this.authService.mapRoleToNumber(user.role),
+        role: user.role,
+        walletAddress: user.walletAddress,
+        name: user.name,
+        publicKey: user.publicKey,
+        status: user.status,
+      },
+    };
+  }
+
+  @Post('validate-wallet-session')
+  async validateWalletSession(
+    @Body()
+    body: {
+      walletAddress: string;
+    },
+  ) {
+    if (!body.walletAddress) {
+      throw new BadRequestException('Wallet Address is required');
+    }
+
+    const user = await this.authService.validateWalletSession(body.walletAddress);
+    const token = await this.authService.generateJwt(user);
+
+    return {
+      message: 'Wallet session validated',
+      token,
+      user: {
+        id: user.id,
+        email: user.email,
+        role: user.role,
         walletAddress: user.walletAddress,
         name: user.name,
         publicKey: user.publicKey,
@@ -151,7 +289,8 @@ export class AuthController {
         id: req.user.id,
         email: req.user.email,
         role: req.user.role,
-        publicKey: req.user.publicKey,
+        masterKey: req.user.masterKey,  // FIX 2: canonical field
+        publicKey: req.user.publicKey,  // LEGACY: kept for backward compat
         walletAddress: req.user.walletAddress,
         hospitalId: req.user.hospitalId,
       };
@@ -172,7 +311,8 @@ export class AuthController {
       id: user.id,
       email: user.email,
       role: user.role,
-      publicKey: user.publicKey,
+      masterKey: (user as any).masterKey,  // FIX 2: canonical field
+      publicKey: user.publicKey,           // LEGACY: kept for backward compat
       walletAddress: user.walletAddress,
       hospitalId: user.hospitalId,
     };
@@ -230,7 +370,7 @@ export class AuthController {
         id: updatedUser.id,
         email: updatedUser.email,
         walletAddress: updatedUser.walletAddress,
-        role: this.authService.mapRoleToNumber(updatedUser.role),
+        role: updatedUser.role,
       },
     };
   }

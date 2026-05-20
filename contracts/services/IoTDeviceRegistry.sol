@@ -4,220 +4,361 @@ pragma solidity ^0.8.19;
 import "../core/UserRegistry.sol";
 import "../utils/DataTypes.sol";
 
+/**
+ * @title IoTDeviceRegistry
+ * @notice Manages IoT device registration, room binding, and patient admission sessions.
+ * @dev Restructured to bind devices to rooms permanently and patients to rooms via sessions.
+ */
 contract IoTDeviceRegistry {
     UserRegistry public userRegistry;
 
+    /**
+     * @dev Anchors a single off-chain reading to a session.
+     */
     struct DeviceReading {
-        bytes32 readingHash;
-        string ipfsHash; // IPFS hash containing the actual reading data
+        bytes32 sessionId;
+        bytes32 readingHash; // keccak256 of the telemetry JSON
+        string ipfsHash; // IPFS CID of the encrypted payload
         uint256 timestamp;
         address device;
     }
 
+    /**
+     * @dev On-chain anomaly record linked to a session.
+     */
+    struct AnomalyRecord {
+        uint256 id;
+        bytes32 sessionId;
+        address deviceAddress;
+        string anomalyType;
+        string severity; // "warning", "critical", "code"
+        uint256 timestamp;
+        string ipfsHash; // Reference to full data on IPFS
+        address loggedBy;
+    }
+
+    /**
+     * @dev Alert acknowledgment and escalation tracking.
+     */
+    struct AnomalyAcknowledgment {
+        uint256 sentAt;
+        uint256 acknowledgedAt;
+        address acknowledgedBy; // Physician wallet
+        bool isEscalated;
+        uint256 escalatedAt;
+    }
+
     mapping(address => DataTypes.IoTDevice) public devices;
-    mapping(address => address) public devicePatient; // device => patient
-    mapping(address => address[]) public patientDevices; // patient => devices[]
-    mapping(address => DeviceReading[]) public deviceReadings;
-    mapping(address => uint256) public deviceReadingCount;
+    mapping(string => address[]) public roomDevices; // roomId => device addresses
+
+    // Session Management
+    mapping(string => bytes32) public roomActiveSession; // roomId => active sessionId
+    mapping(bytes32 => DataTypes.AdmissionSession) public sessions;
+    mapping(string => bytes32[]) public roomSessions; // roomId => all historical sessions
+
+    // Data Storage linked to Sessions
+    mapping(bytes32 => DeviceReading[]) public sessionReadings;
+    mapping(bytes32 => uint256[]) public sessionAnomalies;
+
+    uint256 private _anomalyCounter;
+    mapping(uint256 => AnomalyRecord) public anomalies;
+    mapping(uint256 => AnomalyAcknowledgment) public anomalyAcks;
+
+    // Access control for off-chain infrastructure
+    mapping(address => address) public authorizedLoggers;
 
     uint256 public totalDevices;
 
+    // Events
     event DeviceRegistered(
         address indexed device,
-        address indexed patient,
-        address indexed hospitalAdmin,
-        string deviceType,
-        string deviceName,
-        uint256 timestamp
+        string roomId,
+        string deviceType
     );
-
-    event DeviceStatusUpdated(
-        address indexed device,
-        bool oldStatus,
-        bool newStatus,
-        address indexed updatedBy,
-        uint256 timestamp
+    event SessionOpened(
+        bytes32 indexed sessionId,
+        string roomId,
+        bytes32 patientId
     );
-
-    event DevicePatientAssigned(
-        address indexed device,
-        address indexed patient,
-        address indexed assignedBy,
-        uint256 timestamp
+    event SessionClosed(
+        bytes32 indexed sessionId,
+        string roomId,
+        uint256 endTime
     );
-
     event ReadingRecorded(
         address indexed device,
-        address indexed patient,
-        bytes32 indexed readingHash,
-        string ipfsHash,
+        bytes32 indexed sessionId,
+        bytes32 readingHash
+    );
+    event AnomalyDetected(
+        uint256 indexed id,
+        bytes32 indexed sessionId,
+        string severity
+    );
+    event AlertSent(
+        uint256 indexed anomalyId,
+        bytes32 indexed sessionId,
         uint256 timestamp
     );
+    event AlertAcknowledged(
+        uint256 indexed anomalyId,
+        address indexed physician,
+        uint256 timestamp
+    );
+    event AlertEscalated(uint256 indexed anomalyId, uint256 timestamp);
 
     constructor(address _userRegistry) {
         require(_userRegistry != address(0), "Invalid user registry address");
         userRegistry = UserRegistry(_userRegistry);
     }
 
+    // ============ Modifiers ============
+
+    modifier onlyAdmin() {
+        require(
+            userRegistry.userRoles(msg.sender) ==
+                DataTypes.UserRole.HOSPITAL_ADMIN ||
+                userRegistry.userRoles(msg.sender) ==
+                DataTypes.UserRole.SUPER_ADMIN,
+            "IoT: caller not admin"
+        );
+        require(userRegistry.isUserActive(msg.sender), "IoT: admin not active");
+        _;
+    }
+
+    modifier onlyAuthorizedRelay() {
+        require(
+            authorizedLoggers[msg.sender] != address(0) ||
+                devices[msg.sender].deviceWallet != address(0),
+            "IoT: unauthorized relay or device"
+        );
+        if (devices[msg.sender].deviceWallet != address(0)) {
+            require(devices[msg.sender].isActive, "IoT: device inactive");
+        }
+        _;
+    }
+
+    modifier onlyWithSessionAccess(bytes32 sessionId) {
+        require(
+            sessions[sessionId].isActive || sessions[sessionId].endTime != 0,
+            "IoT: invalid session"
+        );
+        // Simplified access check for this task: Admin, Doctor, or the Relay
+        bool isAuthorized = userRegistry.userRoles(msg.sender) ==
+            DataTypes.UserRole.HOSPITAL_ADMIN ||
+            userRegistry.userRoles(msg.sender) == DataTypes.UserRole.DOCTOR ||
+            authorizedLoggers[msg.sender] != address(0);
+        require(isAuthorized, "IoT: no session access");
+        _;
+    }
+
+    // ============ Device Management ============
+
+    /**
+     * @notice Registers a device and binds it permanently to a room.
+     * @param deviceWallet On-chain identity of the device.
+     * @param deviceType Type of sensor.
+     * @param deviceName Human-readable name.
+     * @param metadataHash Hash of off-chain specs.
+     * @param publicKeyHash Hash of the device's public key.
+     * @param roomId Target room ID.
+     */
     function registerDevice(
         address deviceWallet,
-        string memory deviceType,
-        string memory deviceName
-    ) external onlyHospitalAdmin {
-        require(deviceWallet != address(0), "Invalid device address");
+        string calldata deviceType,
+        string calldata deviceName,
+        bytes32 metadataHash,
+        bytes32 publicKeyHash,
+        string calldata roomId
+    ) external onlyAdmin {
+        require(deviceWallet != address(0), "IoT: zero address");
         require(
             devices[deviceWallet].deviceWallet == address(0),
-            "Device already registered"
+            "IoT: already registered"
         );
-        require(bytes(deviceType).length > 0, "Device type required");
-        require(bytes(deviceName).length > 0, "Device name required");
 
         devices[deviceWallet] = DataTypes.IoTDevice({
             deviceWallet: deviceWallet,
             deviceType: deviceType,
             deviceName: deviceName,
+            metadataHash: metadataHash,
+            publicKeyHash: publicKeyHash,
+            roomId: roomId,
+            hospitalAdmin: msg.sender,
+            registeredAt: block.timestamp,
             lastUpdate: block.timestamp,
             isActive: true
         });
 
+        roomDevices[roomId].push(deviceWallet);
         totalDevices++;
 
-        emit DeviceRegistered(
-            deviceWallet,
-            address(0),
-            msg.sender,
-            deviceType,
-            deviceName,
-            block.timestamp
-        );
+        emit DeviceRegistered(deviceWallet, roomId, deviceType);
     }
 
-    function assignDeviceToPatient(
-        address deviceWallet,
-        address patient
-    ) external onlyHospitalAdmin {
+    // ============ Session Management ============
+
+    /**
+     * @notice Opens a new admission session for a room and patient.
+     */
+    function openAdmissionSession(
+        string calldata roomId,
+        bytes32 patientId
+    ) external onlyAdmin returns (bytes32) {
         require(
-            devices[deviceWallet].deviceWallet != address(0),
-            "Device not registered"
-        );
-        require(userRegistry.isUserActive(patient), "Patient not active");
-        require(
-            userRegistry.userRoles(patient) == DataTypes.UserRole.PATIENT,
-            "Address is not a patient"
+            roomActiveSession[roomId] == bytes32(0),
+            "IoT: room has active session"
         );
 
-        // Verify patient belongs to this hospital
-        require(
-            userRegistry.userHospital(patient) == msg.sender,
-            "Patient not in your hospital"
+        bytes32 sessionId = keccak256(
+            abi.encodePacked(roomId, patientId, block.timestamp)
         );
 
-        // If device was assigned to another patient, remove it from that patient's list
-        address currentPatient = devicePatient[deviceWallet];
-        if (currentPatient != address(0) && currentPatient != patient) {
-            _removeDeviceFromPatient(deviceWallet, currentPatient);
-        }
-
-        devicePatient[deviceWallet] = patient;
-        patientDevices[patient].push(deviceWallet);
-
-        emit DevicePatientAssigned(
-            deviceWallet,
-            patient,
-            msg.sender,
-            block.timestamp
-        );
-    }
-
-    function recordReading(
-        bytes32 readingHash,
-        string memory ipfsHash
-    ) external onlyDevice {
-        require(bytes(ipfsHash).length > 0, "IPFS hash required");
-        require(devices[msg.sender].isActive, "Device not active");
-
-        address patient = devicePatient[msg.sender];
-        require(patient != address(0), "Device not assigned to patient");
-
-        DeviceReading memory reading = DeviceReading({
-            readingHash: readingHash,
-            ipfsHash: ipfsHash,
-            timestamp: block.timestamp,
-            device: msg.sender
+        sessions[sessionId] = DataTypes.AdmissionSession({
+            sessionId: sessionId,
+            roomId: roomId,
+            patientId: patientId,
+            startTime: block.timestamp,
+            endTime: 0,
+            isActive: true
         });
 
-        deviceReadings[msg.sender].push(reading);
-        deviceReadingCount[msg.sender]++;
+        roomActiveSession[roomId] = sessionId;
+        roomSessions[roomId].push(sessionId);
 
-        // Update device last update time
-        devices[msg.sender].lastUpdate = block.timestamp;
+        emit SessionOpened(sessionId, roomId, patientId);
+        return sessionId;
+    }
 
-        emit ReadingRecorded(
-            msg.sender,
-            patient,
-            readingHash,
-            ipfsHash,
+    /**
+     * @notice Closes an active admission session.
+     */
+    function closeAdmissionSession(string calldata roomId) external onlyAdmin {
+        bytes32 sessionId = roomActiveSession[roomId];
+        require(sessionId != bytes32(0), "IoT: no active session");
+
+        sessions[sessionId].isActive = false;
+        sessions[sessionId].endTime = block.timestamp;
+        roomActiveSession[roomId] = bytes32(0);
+
+        emit SessionClosed(sessionId, roomId, block.timestamp);
+    }
+
+    /**
+     * @notice Returns the active session ID for a room.
+     */
+    function getActiveSession(
+        string calldata roomId
+    ) external view returns (bytes32) {
+        return roomActiveSession[roomId];
+    }
+
+    // ============ Data Recording ============
+
+    /**
+     * @notice Anchors a telemetry reading to a session.
+     */
+    function recordReading(
+        bytes32 sessionId,
+        bytes32 readingHash,
+        string calldata ipfsHash
+    ) external onlyAuthorizedRelay {
+        require(sessions[sessionId].isActive, "IoT: session not active");
+
+        sessionReadings[sessionId].push(
+            DeviceReading({
+                sessionId: sessionId,
+                readingHash: readingHash,
+                ipfsHash: ipfsHash,
+                timestamp: block.timestamp,
+                device: msg.sender
+            })
+        );
+
+        if (devices[msg.sender].deviceWallet != address(0)) {
+            devices[msg.sender].lastUpdate = block.timestamp;
+        }
+
+        emit ReadingRecorded(msg.sender, sessionId, readingHash);
+    }
+
+    /**
+     * @notice Logs a health anomaly detected by the system.
+     */
+    function logAnomaly(
+        bytes32 sessionId,
+        string calldata anomalyType,
+        string calldata severity,
+        string calldata ipfsHash
+    ) external onlyAuthorizedRelay returns (uint256) {
+        require(sessions[sessionId].isActive, "IoT: session not active");
+
+        _anomalyCounter++;
+        uint256 id = _anomalyCounter;
+
+        anomalies[id] = AnomalyRecord({
+            id: id,
+            sessionId: sessionId,
+            deviceAddress: msg.sender,
+            anomalyType: anomalyType,
+            severity: severity,
+            timestamp: block.timestamp,
+            ipfsHash: ipfsHash,
+            loggedBy: msg.sender
+        });
+
+        sessionAnomalies[sessionId].push(id);
+
+        emit AnomalyDetected(id, sessionId, severity);
+        return id;
+    }
+
+    // ============ Acknowledgment System ============
+
+    /**
+     * @notice Records that an alert was dispatched.
+     */
+    function logAlertSent(uint256 anomalyId) external onlyAuthorizedRelay {
+        require(anomalies[anomalyId].id != 0, "IoT: anomaly not found");
+        anomalyAcks[anomalyId].sentAt = block.timestamp;
+
+        emit AlertSent(
+            anomalyId,
+            anomalies[anomalyId].sessionId,
             block.timestamp
         );
     }
 
-    function updateDeviceStatus(
-        address deviceWallet,
-        bool isActive
-    ) external onlyHospitalAdmin {
+    /**
+     * @notice Physician acknowledges the alert.
+     */
+    function acknowledgeAlert(uint256 anomalyId) external {
+        require(anomalies[anomalyId].id != 0, "IoT: anomaly not found");
         require(
-            devices[deviceWallet].deviceWallet != address(0),
-            "Device not registered"
+            userRegistry.userRoles(msg.sender) == DataTypes.UserRole.DOCTOR,
+            "IoT: only doctors can acknowledge"
         );
 
-        bool oldStatus = devices[deviceWallet].isActive;
-        devices[deviceWallet].isActive = isActive;
+        anomalyAcks[anomalyId].acknowledgedAt = block.timestamp;
+        anomalyAcks[anomalyId].acknowledgedBy = msg.sender;
 
-        emit DeviceStatusUpdated(
-            deviceWallet,
-            oldStatus,
-            isActive,
-            msg.sender,
-            block.timestamp
-        );
+        emit AlertAcknowledged(anomalyId, msg.sender, block.timestamp);
     }
 
-    // View functions
-    function getDevice(
-        address deviceWallet
-    ) external view returns (DataTypes.IoTDevice memory) {
-        return devices[deviceWallet];
+    /**
+     * @notice Logs an escalation if no acknowledgment was received.
+     */
+    function logEscalation(uint256 anomalyId) external onlyAuthorizedRelay {
+        require(anomalies[anomalyId].id != 0, "IoT: anomaly not found");
+        require(!anomalyAcks[anomalyId].isEscalated, "IoT: already escalated");
+
+        anomalyAcks[anomalyId].isEscalated = true;
+        anomalyAcks[anomalyId].escalatedAt = block.timestamp;
+
+        emit AlertEscalated(anomalyId, block.timestamp);
     }
 
-    function getPatientDevices(
-        address patient
-    ) external view returns (address[] memory) {
-        return patientDevices[patient];
-    }
-
-    function getDeviceReadings(
-        address deviceWallet
-    )
-        external
-        view
-        onlyWithDeviceAccess(deviceWallet)
-        returns (DeviceReading[] memory)
-    {
-        return deviceReadings[deviceWallet];
-    }
-
-    function getLatestReading(
-        address deviceWallet
-    )
-        external
-        view
-        onlyWithDeviceAccess(deviceWallet)
-        returns (DeviceReading memory)
-    {
-        require(deviceReadingCount[deviceWallet] > 0, "No readings available");
-        return
-            deviceReadings[deviceWallet][deviceReadingCount[deviceWallet] - 1];
-    }
+    // ============ Helpers & Access ============
 
     function getHospitalDeviceCount(
         address hospitalAdmin
@@ -245,73 +386,33 @@ contract IoTDeviceRegistry {
         return count;
     }
 
-    // Internal helper functions
-    function _removeDeviceFromPatient(
-        address deviceWallet,
-        address patient
-    ) internal {
-        address[] storage patientDeviceList = patientDevices[patient];
-        for (uint256 i = 0; i < patientDeviceList.length; i++) {
-            if (patientDeviceList[i] == deviceWallet) {
-                patientDeviceList[i] = patientDeviceList[
-                    patientDeviceList.length - 1
-                ];
-                patientDeviceList.pop();
-                break;
-            }
-        }
+    function authorizeLogger(address logger) external onlyAdmin {
+        authorizedLoggers[logger] = msg.sender;
     }
 
-    // Modifiers
-    modifier onlyHospitalAdmin() {
-        require(
-            userRegistry.userRoles(msg.sender) ==
-                DataTypes.UserRole.HOSPITAL_ADMIN,
-            "Only hospital admins can call this"
-        );
-        require(
-            userRegistry.isUserActive(msg.sender),
-            "Hospital admin not active"
-        );
-        _;
+    function deactivateDevice(address deviceWallet) external onlyAdmin {
+        devices[deviceWallet].isActive = false;
     }
 
-    modifier onlyDevice() {
-        require(
-            devices[msg.sender].deviceWallet != address(0),
-            "Only registered devices can call this"
-        );
-        _;
+    function getSessionReadings(
+        bytes32 sessionId
+    )
+        external
+        view
+        onlyWithSessionAccess(sessionId)
+        returns (DeviceReading[] memory)
+    {
+        return sessionReadings[sessionId];
     }
 
-    modifier onlyWithDeviceAccess(address deviceWallet) {
-        address patient = devicePatient[deviceWallet];
-        require(patient != address(0), "Device not assigned");
-
-        bool isPatient = msg.sender == patient;
-        bool isDoctor = userRegistry.userRoles(msg.sender) ==
-            DataTypes.UserRole.DOCTOR;
-        bool isHospitalAdmin = userRegistry.userRoles(msg.sender) ==
-            DataTypes.UserRole.HOSPITAL_ADMIN;
-        bool isSuperAdmin = userRegistry.userRoles(msg.sender) ==
-            DataTypes.UserRole.SUPER_ADMIN;
-
-        require(
-            isPatient || isDoctor || isHospitalAdmin || isSuperAdmin,
-            "No access to device readings"
-        );
-
-        // If doctor, verify they have access to the patient
-        if (isDoctor) {
-            // This would ideally check MedicalRecords access permissions
-            // For now, we require same hospital
-            require(
-                userRegistry.userHospital(msg.sender) ==
-                    userRegistry.userHospital(patient),
-                "Doctor must be from same hospital"
-            );
-        }
-
-        _;
+    function getSessionAnomalies(
+        bytes32 sessionId
+    )
+        external
+        view
+        onlyWithSessionAccess(sessionId)
+        returns (uint256[] memory)
+    {
+        return sessionAnomalies[sessionId];
     }
 }

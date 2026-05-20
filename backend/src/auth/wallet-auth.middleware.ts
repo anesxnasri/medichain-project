@@ -32,35 +32,35 @@ export class WalletAuthMiddleware implements NestMiddleware {
     const requestMethod = req.method;
 
     const authHeader = req.headers['authorization'];
-    const headerWallet = req.headers['x-wallet-address'] as string;
-
+    
     // 1. Try Extracting from JWT (Priority)
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const token = authHeader.split(' ')[1];
       try {
-        // Check if it looks like a JWT (3 distinct parts)
-        if (token.split('.').length === 3) {
-          const decoded = this.jwtService.verify(token);
-          if (decoded && decoded.walletAddress) {
-            walletAddress = decoded.walletAddress;
-            authMethod = 'JWT';
+        const decoded = this.jwtService.verify(token);
+        if (decoded && decoded.walletAddress) {
+          walletAddress = decoded.walletAddress;
+          authMethod = 'JWT';
+        } else if (decoded && decoded.id) {
+          // If we have a user ID but no wallet, we can still auth them
+          const user = await this.prisma.user.findUnique({
+            where: { id: decoded.id },
+            include: { hospital: true },
+          });
+          if (user) {
+            req.user = user;
+            return next();
           }
-        } else {
-          // Fallback: Treat Token as Raw Wallet Address (Legacy/Testing)
-          walletAddress = token;
         }
       } catch (err) {
-        // If JWT fails, don't crash, just log and try fallback
         this.logger.warn(
           `[Auth] JWT decode failed on ${requestMethod} ${requestPath}: ${err.message}`,
         );
+        throw new UnauthorizedException('Invalid or expired token');
       }
-    }
-
-    // 2. Fallback to x-wallet-address Header
-    if (!walletAddress && headerWallet) {
-      walletAddress = headerWallet;
-      authMethod = 'Header';
+    } else {
+      // 2. Reject insecure legacy auth
+      throw new UnauthorizedException('Authentication strictly requires a valid Bearer JWT. Legacy wallet headers are not accepted.');
     }
 
     // 3. User Lookup (CRITICAL STEP)
@@ -111,7 +111,7 @@ export class WalletAuthMiddleware implements NestMiddleware {
       // So if I fail to find user, I should probably throw if it's an API call.
 
       this.logger.error(
-        `[Auth] Authentication Failed on ${requestMethod} ${requestPath}. authHeader=${Boolean(authHeader)} walletHeader=${Boolean(headerWallet)}`,
+        `[Auth] Authentication Failed on ${requestMethod} ${requestPath}. authHeader=${Boolean(authHeader)}`,
       );
       throw new UnauthorizedException(
         'Invalid Credentials. Please login again.',

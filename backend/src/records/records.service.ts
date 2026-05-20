@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, Logger, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateRecordDto } from './dto/create-record.dto';
 import { RelayerService } from '../relayer/relayer.service';
@@ -14,11 +14,13 @@ export class RecordsService {
   constructor(
     private prisma: PrismaService,
     private relayerService: RelayerService,
-  ) {}
+  ) { }
 
-  async findByPatientId(patientId: string) {
+  async findByPatientProfileId(patientProfileId: string) {
     return this.prisma.recordMetadata.findMany({
-      where: { patientId },
+      where: {
+        patientProfileId,
+      },
       include: {
         accessKeys: true,
       },
@@ -75,12 +77,17 @@ export class RecordsService {
     }));
   }
 
-  async deleteRecord(recordHash: string, patientId: string) {
+  async deleteRecord(recordHash: string, patientProfileId: string) {
     const record = await this.prisma.recordMetadata.findUnique({
       where: { recordHash },
     });
 
-    if (!record || record.patientId !== patientId) {
+    if (!record) throw new NotFoundException('Record not found');
+
+    // Check ownership by canonical profile id only.
+    const isOwner = record.patientProfileId === patientProfileId;
+
+    if (!isOwner) {
       throw new NotFoundException('Unauthorized or record not found');
     }
 
@@ -90,12 +97,8 @@ export class RecordsService {
   }
 
   async createRecord(user: any, dto: CreateRecordDto) {
-    console.log('User in createRecord:', user);
-
-    if (!user || !user.id) {
-      throw new NotFoundException(
-        'Doctor ID missing from context (User ID invalid)',
-      );
+    if (!dto.patientProfileId) {
+      throw new BadRequestException('patientProfileId is required');
     }
 
     const doctorUserId = user.id;
@@ -107,6 +110,15 @@ export class RecordsService {
 
     if (!doctor) {
       throw new NotFoundException('Doctor profile not found');
+    }
+
+    // Ensure patientProfileId is valid
+    const patientProfile = await this.prisma.patientProfile.findUnique({
+      where: { id: dto.patientProfileId },
+    });
+
+    if (!patientProfile) {
+      throw new NotFoundException('Patient profile not found');
     }
 
     // 1. IMPROVED: Optimistic Saving
@@ -123,11 +135,14 @@ export class RecordsService {
       },
     };
 
+    const isUnclaimed = patientProfile.claimStatus === 'UNCLAIMED';
+
+    // 2. Main Record Creation with Nested Access Keys
     const newRecord = await this.prisma.recordMetadata.create({
       data: {
         ipfsCid: dto.ipfsCid,
         encryptionHash: dto.encryptionHash,
-        recordHash: null, // Will be updated to TX hash on success
+        recordHash: null,
         status: RecordStatus.PENDING_ON_CHAIN,
         metadata: metadataWithContext,
         doctorName: doctor.name,
@@ -136,36 +151,46 @@ export class RecordsService {
           ? new Date(dto.metadata.visitDate)
           : new Date(),
         diagnosis: dto.metadata?.diagnosis || '',
-        patient: { connect: { id: dto.patientId } },
+        patientProfile: { connect: { id: patientProfile.id } },
         doctor: { connect: { id: doctor.id } },
+        // Enforce RecordAccess population
         accessKeys: {
-          create: dto.accessKeys
-            .filter((key) => key.userId) // Prevent undefined connect error
-            .map((key) => ({
-              user: { connect: { id: key.userId } },
-              encryptedKey: key.encryptedKey, // Now the AES key encrypted with the patient's public key
-            })),
+          create: dto.accessKeys.map((key) => ({
+            userId: key.userId,
+            encryptedKey: key.encryptedKey,
+          })),
+        },
+        // Audit log initialization
+        auditLogs: {
+          create: {
+            actorUserId: doctorUserId,
+            doctorUserId: doctorUserId,
+            patientProfileId: patientProfile.id,
+            actorWallet: doctor.user?.walletAddress || 'SYSTEM',
+            action: 'CREATE',
+            accessType: isUnclaimed ? 'SYSTEM' : 'USER',
+            reason: 'Medical record creation',
+          },
         },
       },
       include: {
         accessKeys: true,
+        auditLogs: true,
       },
     });
 
-    this.logger.log(
-      `Created PENDING record ${newRecord.id}. Triggering background sync...`,
-    );
+    this.logger.log(`Created PENDING record ${newRecord.id}. Triggering background sync...`);
 
-    // 2. Background Sync (Fire & Forget)
-    // We do not await this, so the Frontend gets the 200 OK immediately.
-    this.processBlockchainSync(newRecord.id, doctor, dto).catch((err) => {
-      this.logger.error(
-        `Failed to trigger background sync for ${newRecord.id}`,
-        err.stack,
-      );
-    });
+    // 2. Background Sync: ensure the relayer accepted the transaction into the queue
+    let syncResult: any = null;
+    try {
+      syncResult = await this.processBlockchainSync(newRecord.id, doctor, dto);
+    } catch (syncErr) {
+      this.logger.error(`Failed to enqueue blockchain sync for ${newRecord.id}: ${syncErr.message}`);
+      throw syncErr;
+    }
 
-    return newRecord;
+    return { record: newRecord, sync: syncResult };
   }
 
   /**
@@ -193,7 +218,7 @@ export class RecordsService {
       }
 
       const [onChainCid, _] = await contract.medicalRecords(metadata.recordId);
-      
+
       const matches = record.ipfsCid === onChainCid;
       return {
         dbCid: record.ipfsCid,
@@ -215,23 +240,56 @@ export class RecordsService {
     doctor: any,
     dto: CreateRecordDto,
   ) {
-    if (!dto.signature || !dto.recordId || !dto.patientIdHash) {
+    const normalizedPatientProfileIdHash =
+      dto.patientProfileIdHash || dto.patientIdHash;
+    const hashSource = dto.patientProfileIdHash
+      ? 'patientProfileIdHash'
+      : dto.patientIdHash
+        ? 'patientIdHash'
+        : null;
+
+    if (!dto.signature || !dto.recordId || !normalizedPatientProfileIdHash) {
       this.logger.warn(
-        `Skipping blockchain sync for ${recordDbId}: Missing signature/recordId`,
+        '[SYNC SKIPPED] ' +
+        JSON.stringify({
+          event: 'SYNC_SKIPPED',
+          reason: 'Missing required blockchain payload fields',
+          recordDbId,
+          details: {
+            signaturePresent: !!dto.signature,
+            recordIdPresent: !!dto.recordId,
+            normalizedPatientProfileIdHashPresent:
+              !!normalizedPatientProfileIdHash,
+          },
+        }),
       );
       return;
     }
 
     this.logger.log(
+      '[SYNC START] ' +
+      JSON.stringify({
+        event: 'SYNC_START',
+        recordDbId,
+        recordId: dto.recordId,
+        normalizedPatientProfileIdHash,
+      }),
+    );
+
+    this.logger.log(
       `Background Sync: Processing gasless transaction for doctor ${doctor.user?.walletAddress}`,
     );
+
+    const syncDoctorUserId = doctor.user?.id || null;
+    const syncDoctorWalletAddress = doctor.user?.walletAddress || null;
+    const syncPatientProfileId = dto.patientProfileId || null;
 
     try {
       // 1. Prepare Request Data
       const iface = new ethers.Interface(MedicalRecordsABI.abi);
       const data = iface.encodeFunctionData('createMedicalRecord', [
         dto.recordId,
-        dto.patientIdHash,
+        normalizedPatientProfileIdHash,
         dto.ipfsCid,
         dto.encryptionHash,
       ]);
@@ -242,42 +300,53 @@ export class RecordsService {
         ),
         to: ethers.getAddress(
           (DeployedAddresses as any).medicalRecords ||
-            (DeployedAddresses as any)['MedicalRecords'],
+          (DeployedAddresses as any)['MedicalRecords'],
         ),
         value: 0n,
         gas: 500000n,
         deadline: Number(dto.deadline) || Math.floor(Date.now() / 1000) + 3600,
         data: data,
         signature: dto.signature,
+        nonce: dto.nonce ? BigInt(dto.nonce) : undefined,
       };
+
+      this.logger.log(
+        '[NONCE TRACE] ' + JSON.stringify({
+          userId: syncDoctorUserId,
+          walletAddress: syncDoctorWalletAddress,
+          signedNonce: dto.nonce || null,
+          relayerNonce: null,
+          txHash: null,
+          retryCount: 0,
+          patientProfileId: syncPatientProfileId,
+        }),
+      );
+
+      this.logger.log(
+        '[TX BUILD] ' + JSON.stringify({
+          userId: syncDoctorUserId,
+          walletAddress: syncDoctorWalletAddress,
+          patientProfileId: syncPatientProfileId,
+          signedNonce: dto.nonce || null,
+        }),
+      );
 
       this.logger.log(
         `[DEBUG] ForwardRequest: ${JSON.stringify(forwardRequest, (key, value) => (typeof value === 'bigint' ? value.toString() : value))}`,
       );
 
       // 2. Relay
-      const relayResult =
-        await this.relayerService.relayTransaction(forwardRequest);
+      // Use enqueueForwardRequest so caller sees a deterministic "sync started" result
+      const relayResult = await this.relayerService.enqueueForwardRequest(forwardRequest, recordDbId);
 
-      if (relayResult.success) {
-        this.logger.log(
-          `✅ Sync Success for ${recordDbId}. Tx: ${relayResult.txHash}`,
-        );
-
-        // 3. Update DB to ON_CHAIN
-        await this.prisma.recordMetadata.update({
-          where: { id: recordDbId },
-          data: {
-            status: RecordStatus.ON_CHAIN,
-            recordHash: relayResult.txHash, // Save the actual Transaction Hash
-            transactionError: null,
-          },
-        });
+      if (relayResult && relayResult.success) {
+        this.logger.log(`➡️ [BLOCKCHAIN SYNC] record ${recordDbId} queued to relayer tx=${relayResult.txId}`);
       }
+
+      // Return the relayer's acceptance result so callers can report queue status
+      return relayResult;
     } catch (relayError) {
-      this.logger.error(
-        `❌ Sync Failed for ${recordDbId}: ${relayError.message}`,
-      );
+      this.logger.error(`❌ Sync Failed for ${recordDbId}: ${relayError.message}`);
 
       // 4. Update DB to SYNC_FAILED
       await this.prisma.recordMetadata.update({
@@ -287,6 +356,9 @@ export class RecordsService {
           transactionError: relayError.message,
         },
       });
+
+      // Re-throw so callers (e.g., createRecord) can surface the failure immediately
+      throw relayError;
     }
   }
 }

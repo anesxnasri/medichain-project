@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
 export class StatsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService) { }
 
   async getGlobalStats() {
     const [
@@ -23,12 +23,12 @@ export class StatsService {
       this.prisma.user.count({ where: { role: 'DOCTOR' } }),
       this.prisma.user.count({ where: { role: 'PATIENT' } }),
       this.prisma.recordMetadata.count(),
-      this.prisma.anomalyLog.count(),
-      this.prisma.anomalyLog.count({ where: { severity: 'CRITICAL' } }),
-      this.prisma.anomalyLog.findMany({
+      this.prisma.anomaly.count(),
+      this.prisma.anomaly.count({ where: { severity: 'CRITICAL' } }),
+      this.prisma.anomaly.findMany({
         take: 100,
         orderBy: { createdAt: 'desc' },
-        select: { deviceTimestamp: true, blockchainTimestamp: true },
+        select: { timestamp: true, createdAt: true },
       }),
     ]);
 
@@ -37,35 +37,25 @@ export class StatsService {
     if (recentAnomalies.length > 0) {
       const latencies = recentAnomalies.map((a) => {
         const diff =
-          (a.blockchainTimestamp.getTime() - a.deviceTimestamp.getTime()) /
+          (a.createdAt.getTime() - a.timestamp.getTime()) /
           1000;
         return Math.max(0, diff);
       });
       averageLatency = latencies.reduce((a, b) => a + b, 0) / latencies.length;
     }
 
-    // Get Top 5 Hospitals with anomalies for the chart
-    const anomaliesByHospital = await this.prisma.anomalyLog.groupBy({
-      by: ['hospitalId'],
+    // Simplified for now: Top devices with anomalies
+    const anomaliesByDevice = await this.prisma.anomaly.groupBy({
+      by: ['deviceId'],
       _count: { _all: true },
-      where: { hospitalId: { not: null } },
-      orderBy: { _count: { hospitalId: 'desc' } },
+      orderBy: { _count: { deviceId: 'desc' } },
       take: 5,
     });
 
-    // Resolve hospital names for the chart
-    const hospitalChartData = await Promise.all(
-      anomaliesByHospital.map(async (item) => {
-        const hospital = await this.prisma.hospital.findUnique({
-          where: { id: item.hospitalId as string },
-          select: { name: true },
-        });
-        return {
-          name: hospital?.name || 'Unknown',
-          count: item._count._all,
-        };
-      }),
-    );
+    const hospitalChartData = anomaliesByDevice.map((item) => ({
+      name: item.deviceId,
+      count: item._count._all,
+    }));
 
     return {
       totalHospitals,

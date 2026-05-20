@@ -3,20 +3,21 @@ import { useWeb3 } from '../contexts/Web3Context';
 import { Shield, Lock, Activity, Zap, ChevronRight, CheckCircle, Globe, Database } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { ROLES } from '../utils/constants';
+import { normalizeUserRole } from '../shared/constants/roles';
 import { useTranslation } from 'react-i18next';
 import Navbar from '../components/Navbar';
 
 const Home = () => {
     const { account, connectWallet, isLoading, isLoggingIn, loadingStage, userRole } = useWeb3();
     const { t } = useTranslation();
-    const [effectiveRole, setEffectiveRole] = useState(0);
+    const [effectiveRole, setEffectiveRole] = useState(ROLES.NONE);
 
     useEffect(() => {
         const storedRole = localStorage.getItem('userRole');
         if (storedRole) {
-            setEffectiveRole(parseInt(storedRole));
+            setEffectiveRole(normalizeUserRole(storedRole));
         } else if (userRole) {
-            setEffectiveRole(Number(userRole));
+            setEffectiveRole(normalizeUserRole(userRole));
         }
     }, [userRole]);
 
@@ -39,10 +40,9 @@ const Home = () => {
             [ROLES.IOT_DEVICE]: '/iot'
         };
 
-        const numericRole = Number(effectiveRole);
-        const target = roleMap[numericRole] || '/';
+        const target = roleMap[effectiveRole] || '/';
 
-        console.log(`[App Redirect] Role: ${numericRole} -> Target: ${target}`);
+        console.log(`[App Redirect] Role: ${effectiveRole} -> Target: ${target}`);
         return target;
     };
 
@@ -117,7 +117,7 @@ const Home = () => {
                                                     <ChevronRight size={20} />
                                                 </Link>
 
-                                                {effectiveRole === 0 && (
+                                                {effectiveRole === ROLES.NONE && (
                                                     <div className="w-full p-6 bg-amber-50 dark:bg-amber-900/10 rounded-2xl border border-amber-200 dark:border-amber-900/30">
                                                         <h3 className="text-amber-800 dark:text-amber-400 font-bold mb-2">{t('home.unregistered.title')}</h3>
                                                         <p className="text-sm text-amber-700 dark:text-amber-300 mb-4">

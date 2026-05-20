@@ -1,12 +1,22 @@
 import { useState } from 'react';
 import { useWeb3 } from '../contexts/Web3Context';
 import { getPendingCredentials } from '../utils/api';
-import { decryptWithAES } from '../utils/encryption';
 import { Lock, Key, User, AlertCircle, CheckCircle, Copy, Download, Shield } from 'lucide-react';
 import Navbar from '../components/Navbar';
+import CryptoJS from 'crypto-js';
+
+// Legacy password-based decryption for pending credentials only
+const decryptWithAES = (encryptedData, aesKey) => {
+    const decrypted = CryptoJS.AES.decrypt(encryptedData.content, CryptoJS.enc.Hex.parse(aesKey), {
+        iv: CryptoJS.enc.Hex.parse(encryptedData.iv),
+        mode: CryptoJS.mode.CBC,
+        padding: CryptoJS.pad.Pkcs7
+    });
+    return decrypted.toString(CryptoJS.enc.Utf8);
+};
 
 const ClaimAccount = () => {
-    const { hashId, claimAccount, isLoading: web3Loading } = useWeb3();
+    const { isLoading: web3Loading } = useWeb3();
     const [step, setStep] = useState(1); // 1: Enter ID/Code, 2: Show Credentials
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
@@ -18,7 +28,7 @@ const ClaimAccount = () => {
         setLoading(true);
         setError('');
         try {
-            const idHash = hashId(form.nationalId);
+            const idHash = CryptoJS.SHA256(form.nationalId).toString();
             const data = await getPendingCredentials(idHash);
 
             // Decrypt the private key using the activation code

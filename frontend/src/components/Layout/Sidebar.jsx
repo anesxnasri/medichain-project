@@ -1,5 +1,5 @@
 import React from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   LayoutDashboard,
@@ -9,7 +9,8 @@ import {
   Activity,
   LogOut,
   UserPlus,
-  ClipboardList
+  ClipboardList,
+  Building
 } from 'lucide-react';
 import { useWeb3 } from '../../contexts/Web3Context';
 import { ROLES } from '../../utils/constants';
@@ -17,6 +18,7 @@ import { ROLES } from '../../utils/constants';
 const Sidebar = () => {
   const { t } = useTranslation();
   const { userRole, disconnectWallet } = useWeb3();
+  const locationObj = useLocation();
 
   const getMenuItems = (role) => {
     switch (role) {
@@ -30,11 +32,12 @@ const Sidebar = () => {
           { icon: LayoutDashboard, label: t('sidebar.dashboard'), to: '/hospital', end: true },
           { icon: Users, label: t('sidebar.doctors'), to: '/hospital/doctors' },
           { icon: UserPlus, label: t('sidebar.staff'), to: '/hospital/staff' },
+          { icon: Building, label: t('sidebar.rooms'), to: '/hospital/rooms' },
         ];
       case ROLES.DOCTOR:
         return [
-          
-          { icon: Users, label: t('sidebar.patients'), to: '/doctor/patients' ,end: true },
+          { icon: Activity, label: t('sidebar.opservation'), to: '/doctor', end: true },
+          { icon: Users, label: t('sidebar.patients'), to: '/doctor/patients' },
           { icon: Calendar, label: t('sidebar.appointments'), to: '/doctor/appointments' },
           { icon: FileText, label: t('sidebar.records'), to: '/doctor/records' },
         ];
@@ -54,7 +57,17 @@ const Sidebar = () => {
     }
   };
 
-  const menuItems = getMenuItems(userRole);
+  const location = locationObj.pathname;
+  let simulatedRole = userRole;
+  if (!userRole || userRole === ROLES.GUEST || userRole === ROLES.NONE) {
+    if (location.startsWith('/admin')) simulatedRole = ROLES.SUPER_ADMIN;
+    else if (location.startsWith('/hospital')) simulatedRole = ROLES.HOSPITAL_ADMIN;
+    else if (location.startsWith('/doctor')) simulatedRole = ROLES.DOCTOR;
+    else if (location.startsWith('/patient')) simulatedRole = ROLES.PATIENT;
+    else if (location.startsWith('/assistant')) simulatedRole = ROLES.ASSISTANT;
+  }
+
+  const menuItems = getMenuItems(simulatedRole);
 
   return (
     <aside className="fixed inset-y-0 start-0 z-50 w-64 bg-white text-slate-700 transition-transform duration-300 ease-in-out border-e border-slate-200 dark:bg-slate-950 dark:text-slate-200 dark:border-slate-800">
@@ -94,7 +107,10 @@ const Sidebar = () => {
       {/* Footer / Logout */}
       <div className="absolute bottom-0 inset-x-0 p-4 border-t border-slate-200 dark:border-slate-800">
         <button
-          onClick={disconnectWallet}
+          onClick={async () => {
+            await disconnectWallet();
+            window.location.href = '/';
+          }}
           className="flex items-center gap-3 w-full px-4 py-3 text-slate-600 hover:text-red-500 hover:bg-red-50 dark:text-slate-400 dark:hover:text-red-400 dark:hover:bg-slate-900 rounded-xl transition-all"
         >
           <LogOut size={20} />
