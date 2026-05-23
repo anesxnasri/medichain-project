@@ -77,8 +77,8 @@ export const Web3Provider = ({ children }) => {
             initializedRef.current = true;
 
             console.log("🔄 Initializing blockchain layer...");
-
             const browserProvider = new ethers.BrowserProvider(web3authProvider);
+
             const ethersSigner = await browserProvider.getSigner();
             const address = await ethersSigner.getAddress();
 
@@ -153,9 +153,12 @@ export const Web3Provider = ({ children }) => {
         SAFE CONNECTION CHECK
     ------------------------------*/
     const ensureConnection = useCallback(async () => {
+        console.log('[ENSURE CONNECTION] Checking active blockchain connections...');
         if (contracts.medicalRecords && signer) {
+            console.log('[ENSURE CONNECTION] Connection exists. Reusing active contracts.');
             return { ...contracts, signer };
         }
+        console.log('[ENSURE CONNECTION] Connection missing. Initiating blockchain layer...');
         await initBlockchain();
         return { ...contracts, signer };
     }, [contracts, signer, initBlockchain]);

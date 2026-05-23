@@ -46,3 +46,6 @@ if (typeof process.nextTick !== 'function') {
 
 // Export for module usage
 export { Buffer, process };
+
+// Apply the dynamic safe wrappers for Web3Auth and Torus libraries
+import './utils/web3auth-safe';

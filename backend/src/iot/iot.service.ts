@@ -14,7 +14,7 @@ import { IotPayloadDto, DeviceType } from './dto/iot-payload.dto';
 import { SessionRegistryService } from './session-registry.service';
 import { OpenSessionDto } from './dto/open-session.dto';
 import { AlertAnomalyInput, AlertSessionInput } from './types/doctor-alert-payload';
-import { provisionDefaultTelemetryDevices, STANDARD_DEVICE_TYPES } from './default-device-provisioning';
+import { provisionDefaultTelemetryDevices } from './default-device-provisioning';
 
 /** UUID v4 regex used for service-level identity validation. */
 const UUID_V4_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -39,15 +39,54 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
   ) { }
 
   async onModuleInit() {
-    await this.backfillEmptyRoomsWithDefaults();
-    await this.hydrateRegistry();
     this.connectToBroker();
+
+    // Keep MQTT initialization independent from DB hydration so telemetry bootstrap
+    // does not silently fail when seeding/hydration hits recoverable data issues.
+    try {
+      await this.backfillEmptyRoomsWithDefaults();
+      await this.hydrateRegistry();
+      await this.broadcastSessionContext();
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.logger.error(`[Startup] IoT hydration bootstrap failed: ${msg}`);
+    }
   }
 
   async onModuleDestroy() {
     if (this.mqttClient) {
       this.mqttClient.end(true);
     }
+  }
+
+  private toActiveSessionContext(
+    session: {
+      sessionId: string;
+      roomId: string;
+      patientProfileId: string;
+      doctorId: string;
+      endTime: Date | null;
+      devices: Array<{ device: { deviceId: string } }>;
+    },
+    source: string,
+  ) {
+    const deviceIds = session.devices.map((sessionDevice) => sessionDevice.device.deviceId);
+
+    if (deviceIds.length === 0) {
+      this.logger.warn(
+        `[${source}] Skipping legacy active session ${session.sessionId} in room ${session.roomId} because it has no linked devices.`,
+      );
+      return null;
+    }
+
+    return {
+      sessionId: session.sessionId,
+      roomId: session.roomId,
+      patientProfileId: session.patientProfileId,
+      doctorId: session.doctorId,
+      deviceIds,
+      endTime: session.endTime ?? undefined,
+    };
   }
 
   /**
@@ -60,67 +99,26 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
       include: { 
         devices: {
           include: { device: true }
-        },
-        room: {
-          include: { devices: true }
-        }
+        } 
       },
     });
 
     this.logger.log(`[Hydration] Found ${activeSessions.length} active session(s) in DB`);
-    let autoFixedCount = 0;
+    const contexts = [];
     for (const session of activeSessions) {
-      const deviceIds = session.devices.map(sd => sd.device.deviceId);
+      const context = this.toActiveSessionContext(session, 'Hydration');
+      if (!context) {
+        continue;
+      }
+
       this.logger.log(
         `[Hydration] Session ${session.sessionId} | Room ${session.roomId} | ` +
-        `SessionDevices in DB: ${session.devices.length} | deviceIds: [${deviceIds.join(', ')}]`
+        `SessionDevices in DB: ${session.devices.length} | deviceIds: [${context.deviceIds.join(', ')}]`
       );
-      if (session.devices.length === 0) {
-        if (session.room?.devices?.length > 0) {
-          this.logger.warn(
-            `[Hydration] ⚠️  Session ${session.sessionId} has ZERO SessionDevice rows — ` +
-            `AUTO-FIXING: linking ${session.room.devices.length} room devices now.`
-          );
-          await this.prisma.sessionDevice.createMany({
-            data: session.room.devices.map(d => ({
-              sessionId: session.id,
-              deviceId: d.id,
-            })),
-            skipDuplicates: true,
-          });
-          autoFixedCount++;
-        } else {
-          this.logger.warn(
-            `[Hydration] ⚠️  Session ${session.sessionId} has ZERO SessionDevice rows AND ` +
-            `room ${session.roomId} has ZERO devices — cannot auto-fix. Telemetry will be DISCARDED.`
-          );
-        }
-      }
+      contexts.push(context);
     }
-
-    if (autoFixedCount > 0) {
-      this.logger.log(`[Hydration] Auto-fixed ${autoFixedCount} session(s) with missing device links. Re-fetching...`);
-    }
-
-    // Re-fetch with updated device links
-    const refreshedSessions = await this.prisma.admissionSession.findMany({
-      where: { isActive: true },
-      include: { 
-        devices: { include: { device: true } },
-      },
-    });
-
-    const contexts = refreshedSessions.map(session => ({
-      sessionId: session.sessionId,
-      roomId: session.roomId,
-      patientProfileId: session.patientProfileId,
-      doctorId: session.doctorId,
-      deviceIds: session.devices.map(sd => sd.device.deviceId),
-      endTime: session.endTime ?? undefined,
-    }));
 
     this.sessionRegistry.hydrateFromContexts(contexts);
-    void this.broadcastSessionContext();
   }
 
   private async backfillEmptyRoomsWithDefaults(): Promise<void> {
@@ -185,40 +183,6 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
 
     if (!room) {
       throw new BadRequestException(`Room "${payload.roomId}" not found.`);
-    }
-
-    // ── Auto-provision missing default devices for rooms with partial sets ──
-    // Rooms like "001" or "MVP-01" may have only 1 device instead of the
-    // standard 3 (heart_rate, spo2, temperature). We fill in the gaps here.
-    const existingTypes = new Set(room.devices.map(d => d.deviceType));
-    const missingTypes = [...STANDARD_DEVICE_TYPES].filter(t => !existingTypes.has(t));
-    if (missingTypes.length > 0 && room.devices.length > 0) {
-      this.logger.warn(
-        `[AUTO-SEED] Room ${room.id} has ${room.devices.length} device(s) but missing types: [${missingTypes.join(', ')}]. ` +
-        `Auto-provisioning now.`
-      );
-      await provisionDefaultTelemetryDevices(this.prisma, room, this.logger);
-      // Re-fetch room with complete device set
-      const refreshedRoom = await this.prisma.room.findUnique({
-        where: { id: payload.roomId },
-        include: { devices: { orderBy: { createdAt: 'asc' } } },
-      });
-      if (refreshedRoom) {
-        (room as any).devices = refreshedRoom.devices;
-      }
-    }
-
-    if (room.devices.length === 0) {
-      // Last-resort auto-seed — in case startup backfill missed this room
-      this.logger.warn(`[AUTO-SEED] Room ${room.id} has ZERO devices — last-resort auto-provisioning now`);
-      await provisionDefaultTelemetryDevices(this.prisma, room, this.logger);
-      const refreshedRoom = await this.prisma.room.findUnique({
-        where: { id: payload.roomId },
-        include: { devices: { orderBy: { createdAt: 'asc' } } },
-      });
-      if (refreshedRoom) {
-        (room as any).devices = refreshedRoom.devices;
-      }
     }
 
     if (room.devices.length === 0) {
@@ -350,7 +314,7 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
     this.patternService.clearSession(closed.sessionId);
 
     // Context Event: Broadcast session closure to IoT components (Simulation/Fog)
-    this.broadcastSessionContext();
+    await this.broadcastSessionContext();
 
     return {
       status: 'CLOSED',
@@ -413,8 +377,40 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  public broadcastSessionContext(): void {
-    // Legacy broadcast - can be removed or used for hydration sync if simulator supports it.
+  public async broadcastSessionContext(): Promise<void> {
+    const activeSessions = await this.prisma.admissionSession.findMany({
+      where: { isActive: true },
+      include: {
+        devices: {
+          include: { device: true },
+        },
+      },
+    });
+
+    if (activeSessions.length === 0) {
+      this.logger.log('[Events] No active sessions to broadcast during bootstrap sync.');
+      return;
+    }
+
+    for (const session of activeSessions) {
+      const devices = session.devices.map((entry) => ({
+        deviceId: entry.device.deviceId,
+        deviceType: entry.device.deviceType,
+      }));
+
+      if (devices.length === 0) {
+        this.logger.warn(
+          `[Events] Skipping session context replay for ${session.sessionId} because it has no linked devices.`,
+        );
+        continue;
+      }
+
+      this.broadcastSessionStart({
+        sessionId: session.sessionId,
+        roomId: session.roomId,
+        devices,
+      });
+    }
   }
 
   private connectToBroker() {
@@ -595,29 +591,21 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
     session: AlertSessionInput,
     tier: 'ROUTINE' | 'IMPORTANT' | 'CRITICAL',
   ): void {
-    this.logger.log(
-      `[ROUTE DATA ENTRY] roomId=${session.roomId} sessionId=${session.sessionId} ` +
-      `deviceId=${payload.deviceId} deviceType=${payload.deviceType} value=${payload.value} tier=${tier}`
-    );
+    // 0) Feed Baseline Engine for Layer 2 & 3 (Fire and forget)
+    this.baselineService.addReading(session.sessionId, payload.deviceType, payload.value);
+    const timestamp = payload.timestamp ? new Date(payload.timestamp).getTime() : Date.now();
+    this.patternService.addPoint(session.sessionId, payload.deviceType, payload.value, timestamp);
 
-    // 1) Save reading in PostgreSQL
+    // 1) Save reading in PostgreSQL (+ IMPORTANT/CRITICAL IPFS queue stub).
     this.storage.saveReading(payload, session.sessionId, tier);
 
-    // 2) Always broadcast the reading to the room channel.
-    this.logger.log(
-      `[ROUTE DATA → GATEWAY] Dispatching broadcastReading for session=${session.sessionId} deviceType=${payload.deviceType}`
-    );
-    void this.iotGateway.broadcastReading({ ...payload, roomId: session.roomId, sessionId: session.sessionId, tier });
-
-    // 3) Anomaly detection (isolated try/catch)
-    try {
-      const anomalyResult = this.anomalyEngine.analyze(payload, session);
-      if (anomalyResult) {
-        this.emitAlert(anomalyResult);
-      }
-    } catch (e) {
-      this.logger.error(`[ANOMALY ERROR] Exception during anomaly detection execution: ${e.message}`);
+    // 2) CRITICAL-only flow (fire-and-forget): anomaly stub -> doctor alert dispatch.
+    if (tier === 'CRITICAL') {
+      this.handleCriticalRouting(payload, session);
     }
+
+    // 3) Always broadcast the reading to the room channel.
+    void this.iotGateway.broadcastReading({ ...payload, roomId: session.roomId, sessionId: session.sessionId, tier });
   }
 
   public async refreshDeviceRegistryForRooms(roomIds: string[], reason: string, oldRoomId?: string): Promise<void> {
@@ -628,14 +616,11 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
       include: { devices: { include: { device: true } } },
     });
 
-    this.sessionRegistry.hydrateFromContexts(activeSessions.map((session) => ({
-      sessionId: session.sessionId,
-      roomId: session.roomId,
-      patientProfileId: session.patientProfileId,
-      doctorId: session.doctorId,
-      deviceIds: session.devices.map((sessionDevice) => sessionDevice.device.deviceId),
-      endTime: session.endTime ?? undefined,
-    })));
+    this.sessionRegistry.hydrateFromContexts(
+      activeSessions
+        .map((session) => this.toActiveSessionContext(session, 'Registry Refresh'))
+        .filter((context): context is NonNullable<typeof context> => Boolean(context)),
+    );
 
     const after = this.sessionRegistry.dumpDeviceMap();
     this.logger.log(`[REGISTRY REFRESH] deviceMappingsBefore=${JSON.stringify(before)} deviceMappingsAfter=${JSON.stringify(after)}`);
@@ -677,26 +662,12 @@ export class IotService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private emitAlert(anomalyResult: any): void {
-    try {
-      this.logger.log(`[ALERT EMIT] Dispatching alert for ${anomalyResult.deviceType} severity ${anomalyResult.severity} in room ${anomalyResult.roomId}`);
-      
-      const payload = {
-        alertId: crypto.randomUUID(),
-        severity: anomalyResult.severity,
-        deviceType: anomalyResult.deviceType,
-        value: anomalyResult.value,
-        message: anomalyResult.message,
-        roomId: anomalyResult.roomId,
-        sessionId: anomalyResult.sessionId,
-        timestamp: anomalyResult.timestamp,
-        patientProfileId: anomalyResult.patientProfileId
-      };
-
-      this.iotGateway.server.of('/doctors').emit('alert:incoming', payload);
-      this.logger.log('[ALERT DELIVERY SUCCESS]');
-    } catch (e) {
-      this.logger.error(`[ALERT DELIVERY FAILED] ${e.message}`);
-    }
+  private handleCriticalRouting(payload: IotPayloadDto, session: AlertSessionInput): void {
+    void (async () => {
+      await this.anomalyEngine.analyze(payload, session);
+    })().catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : 'Unknown CRITICAL routing failure';
+      this.logger.error(`CRITICAL routing failed for session ${session.sessionId}: ${message}`);
+    });
   }
 }

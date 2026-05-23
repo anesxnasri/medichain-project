@@ -80,3 +80,8 @@ docs/
 logs/
 iot_simulation/keys/*.pem
 !iot_simulation/keys/*_public.pem
+.vscode/
+backend/.env.test
+schema.baseline.prisma
+start-platform.sh
+stop-platform.sh

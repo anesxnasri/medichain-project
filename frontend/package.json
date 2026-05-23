@@ -11,6 +11,7 @@
     "copy-abis": "cp ../artifacts/contracts/core/UserRegistry.sol/UserRegistry.json src/contracts/ && cp ../artifacts/contracts/core/MedicalRecords.sol/MedicalRecords.json src/contracts/ && cp ../artifacts/contracts/services/AppointmentSystem.sol/AppointmentSystem.json src/contracts/"
   },
   "dependencies": {
+    "@web3auth/ethereum-provider": "^9.7.0",
     "@web3auth/modal": "^10.15.0",
     "axios": "^1.13.2",
     "crypto-js": "^4.2.0",
